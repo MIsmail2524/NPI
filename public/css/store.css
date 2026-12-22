@@ -795,3 +795,23 @@ body.has-sticky-buy .wa-float { bottom: 86px; }
 .finder-cta .jobs-mini a:hover { background: var(--yellow); color: var(--charcoal); }
 .pdp-label { padding: 10px 14px; background: var(--charcoal-2); color: var(--steel-light); font-family: 'Barlow Condensed'; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; font-size: 13px; border-top: 1px solid var(--line); }
 .pdp-gallery .pdp-stage { aspect-ratio: 4 / 3; }
+
+/* ---------- shop account (RetailOS bills, payments, orders) ---------- */
+#accountMain h3 { margin: 22px 0 10px; }
+#accountMain .kpi { padding: 18px 20px; border: 1px solid var(--line-dark); border-radius: 14px; background: var(--white); }
+#accountMain .k-value { font-size: 30px; font-weight: 800; }
+#accountMain .list-row { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line-dark); }
+#accountMain .spacer { flex: 1; min-width: 0; }
+.bills details.bill { border: 1px solid var(--line-dark); border-radius: 12px; margin-bottom: 8px; background: var(--white); }
+.bills summary { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 14px; cursor: pointer; min-height: 48px; }
+.bills summary .status { margin-left: auto; }
+.bill-lines { width: 100%; border-collapse: collapse; margin: 0 14px; max-width: calc(100% - 28px); }
+.bill-lines td { padding: 6px 4px; border-top: 1px solid var(--line-dark); }
+.bill-lines .num { text-align: right; white-space: nowrap; }
+details.bill > p { padding: 0 14px 12px; margin: 6px 0 0; }
+.struck { text-decoration: line-through; }
+ol.steps { display: flex; list-style: none; padding: 0; margin: 10px 0; gap: 4px; }
+ol.steps li { flex: 1; text-align: center; font-size: 12px; padding-top: 18px; position: relative; color: #6b6b66; }
+ol.steps li::before { content: ''; position: absolute; top: 4px; left: 0; right: 0; height: 6px; border-radius: 3px; background: var(--line-dark); }
+ol.steps li.done { color: #456b0f; font-weight: 700; }
+ol.steps li.done::before { background: var(--green); }
