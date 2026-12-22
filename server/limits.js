@@ -17,6 +17,11 @@ module.exports = {
     handler: json429('Too many orders in a short time. Please wait a few minutes.') }),
   contact: rateLimit({ windowMs: 60 * 60_000, limit: 5 * M, standardHeaders: 'draft-7', legacyHeaders: false,
     handler: json429('You have sent several messages already. We will get back to you soon.') }),
+  // Shop account (RetailOS) WhatsApp codes: a few per number of tries.
+  shopCode: rateLimit({ windowMs: 15 * 60_000, limit: 5 * M, standardHeaders: 'draft-7', legacyHeaders: false,
+    handler: json429('Too many codes requested. Please wait 15 minutes.') }),
+  shopLink: rateLimit({ windowMs: 15 * 60_000, limit: 10 * M, standardHeaders: 'draft-7', legacyHeaders: false,
+    skipSuccessfulRequests: true, handler: json429('Too many wrong codes. Please wait 15 minutes.') }),
   upload: rateLimit({ windowMs: 10 * 60_000, limit: 60 * M, standardHeaders: 'draft-7', legacyHeaders: false,
     handler: json429('Too many uploads. Please wait a few minutes.') })
 };
