@@ -1318,6 +1318,7 @@
       <section class="section-tight"><div class="wrap account-layout">
         <nav class="account-nav">
           <a href="/account/orders" data-link class="${active === 'orders' ? 'active' : ''}">📦 My orders</a>
+          <a href="/account/shop" data-link class="${active === 'shop' ? 'active' : ''}">🧾 Shop account &amp; bills</a>
           <a href="/account/wishlist" data-link class="${active === 'wishlist' ? 'active' : ''}">♥ Wishlist</a>
           <a href="/account" data-link class="${active === 'profile' ? 'active' : ''}">👤 Profile &amp; password</a>
           ${state.user.role === 'owner' ? html`<a href="/admin">⚙ Owner dashboard</a>` : ''}
@@ -1369,6 +1370,105 @@
         <div class="muted">${NPI.date(o.createdAt)} · ${o.items.reduce((a, i) => a + i.qty, 0)} item(s) · <b>${money(o.total)}</b></div>
         <div class="muted">${o.items.map((i) => i.name).join(', ').slice(0, 120)}</div></a>`)}`
       : html`<div class="empty"><div class="no-photo">📦</div><h3>No orders yet</h3><p class="muted">Your orders will appear here.</p><a class="btn btn-primary" href="/shop" data-link>Start shopping</a></div>`);
+  });
+
+  /* ---------------- SHOP ACCOUNT (RetailOS: balance, bills, payments) ---------------- */
+  const SHOP_STEPS = ['open', 'confirmed', 'dispatched', 'delivered'];
+  const SHOP_STEP_TEXT = { open: 'Received', confirmed: 'Confirmed', dispatched: 'On the way', delivered: 'Delivered', fulfilled: 'Ready for pickup', cancelled: 'Cancelled' };
+  const shortDay = (iso) => NPI.date(Date.parse(iso));
+
+  function shopAccountHTML(d) {
+    const s = d.statement;
+    const balance = s.balance > 0 ? html`<div class="k-label">You owe</div><div class="k-value">${money(s.balance)}</div>`
+      : s.balance < 0 ? html`<div class="k-label">Advance with the shop</div><div class="k-value">${money(-s.balance)}</div>`
+        : html`<div class="k-label">Your account</div><div class="k-value">All clear ✓</div>`;
+    const plans = s.plans.map((p) => html`<div class="list-row"><span class="spacer"><b>Installments (${p.frequency})</b>
+      <div class="muted">Paid ${money(p.paid)} of ${money(p.financed)}${p.overdue > 0 ? html` · <b>overdue ${money(p.overdue)}</b>` : ''}</div></span>
+      <span>${p.next_due ? `Next ${money(p.next_due.amount)} on ${p.next_due.date}` : 'Completed'}</span></div>`);
+    const bills = d.bills.length ? d.bills.map((b) => html`<details class="bill">
+        <summary><span class="order-code">${b.number}</span><span class="muted">${shortDay(b.occurred_at)}</span><b>${money(b.total)}</b>
+          <span class="status ${b.remaining > 0 ? 'status-pending' : 'status-delivered'}">${b.remaining > 0 ? `Owed ${money(b.remaining)}` : 'Paid'}</span></summary>
+        <table class="bill-lines"><tbody>${b.lines.map((l) => html`<tr><td>${l.quantity} ${l.unit}</td><td>${l.description}</td><td class="num">${money(l.amount)}</td></tr>`)}</tbody></table>
+        <p class="muted">${b.discount > 0 ? `Discount ${money(b.discount)} · ` : ''}${b.paid_at_sale > 0 ? `Paid at the shop ${money(b.paid_at_sale)} · ` : ''}${b.on_account > 0 ? `On account ${money(b.on_account)}` : ''}</p>
+      </details>`) : html`<p class="muted">No bills yet.</p>`;
+    const payments = d.payments.length ? d.payments.map((p) => html`<div class="list-row"><span class="spacer"><b class="${p.reversed ? 'struck' : ''}">${money(p.amount)}</b>
+        <div class="muted">${shortDay(p.occurred_at)} · ${p.method === 'bank' ? 'Bank / mobile account' : 'Cash'}${p.received_by ? ` · received by ${p.received_by}` : ''}${p.reversed ? ' · cancelled by the shop' : ''}</div></span></div>`)
+      : html`<p class="muted">No payments yet.</p>`;
+    const orders = d.orders.length ? d.orders.map((o) => {
+      const at = SHOP_STEPS.indexOf(o.status);
+      return html`<div class="order-card"><div class="order-top"><span class="order-code">Shop order #${o.number}</span><span class="status status-${o.status === 'open' ? 'pending' : o.status === 'dispatched' ? 'shipped' : o.status === 'fulfilled' ? 'confirmed' : o.status}">${SHOP_STEP_TEXT[o.status] || o.status}</span></div>
+        <div class="muted">${shortDay(o.created_at)}${o.channel === 'website' ? ' · from this website' : ''}</div>
+        ${at >= 0 ? html`<ol class="steps" aria-label="Order is ${SHOP_STEP_TEXT[o.status]}">${SHOP_STEPS.map((st, i) => html`<li class="${i <= at ? 'done' : ''}">${SHOP_STEP_TEXT[st]}</li>`)}</ol>` : ''}
+        <div class="muted">${o.lines.map((l) => `${l.quantity} ${l.unit} ${l.description}`).join(', ').slice(0, 160)}</div>
+        ${o.status_note ? html`<div class="muted"><i>${o.status === 'cancelled' ? 'Reason: ' : ''}${o.status_note}</i></div>` : ''}</div>`;
+    }) : html`<p class="muted">No shop orders yet.</p>`;
+    return html`
+      <div class="card kpi">${balance}<div class="k-sub">${s.shop_name}${s.wholesale ? ' · wholesale prices' : ''}</div></div>
+      ${plans.length ? html`<h3>Installment plans</h3><div class="list">${plans}</div>` : ''}
+      <h3>Bills</h3><div class="bills">${bills}</div>
+      <h3>Payments</h3><div class="list">${payments}</div>
+      <h3>Shop orders</h3>${orders}
+      <p class="muted small">Shown from ${s.shop_name}'s own records. <button type="button" class="btn btn-sm btn-ghost" id="unlinkShop">Disconnect this account</button></p>`;
+  }
+
+  function shopLinkHTML(d) {
+    return html`<form class="form-card" id="shopLink" novalidate>
+      <h3>See your bills and payments</h3>
+      <p class="muted">If you buy from our shop on account or on installments, connect it here. We send a 6-digit code on WhatsApp to the phone number the shop has for you.</p>
+      <div class="field"><label for="slPhone">Phone number registered with the shop</label>
+        <input id="slPhone" name="phone" inputmode="tel" autocomplete="tel" maxlength="30" required value="${d.phone || ''}"></div>
+      <div class="field" id="slCodeField" hidden><label for="slCode">Code from WhatsApp</label>
+        <input id="slCode" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></div>
+      <p class="hint" id="slHint" role="status"></p>
+      <button class="btn btn-primary" type="submit" id="slBtn">Send code on WhatsApp</button>
+    </form>`;
+  }
+
+  route(/^\/account\/shop$/, async (app) => {
+    if (!state.user) { go('/login?next=/account/shop', { replace: true }); return; }
+    setTitle('Shop account'); scrollTop();
+    let d;
+    try { d = await api('/shop-account'); }
+    catch (err) { accountShell(app, 'shop', html`<div class="empty"><h3>Not reachable right now</h3><p class="muted">${err.message}</p></div>`); return; }
+    if (!d.available) {
+      accountShell(app, 'shop', html`<div class="empty"><div class="no-photo">🧾</div><h3>Coming soon</h3><p class="muted">Soon you will see your shop bills and payments here.</p></div>`);
+      return;
+    }
+    if (d.linked) {
+      accountShell(app, 'shop', shopAccountHTML(d));
+      $('#unlinkShop').addEventListener('click', async () => {
+        if (!confirm('Disconnect your shop account from this website? You can connect it again with a new code.')) return;
+        await api('/shop-account/unlink', { method: 'POST', body: {} });
+        toast('Shop account disconnected.');
+        render();
+      });
+      return;
+    }
+    accountShell(app, 'shop', shopLinkHTML(d));
+    const f = $('#shopLink');
+    let sent = false;
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('#slBtn'); NPI.busy(btn, true);
+      const body = NPI.formData(f);
+      try {
+        if (!sent) {
+          await api('/shop-account/code', { method: 'POST', body: { phone: body.phone } });
+          sent = true;
+          $('#slCodeField').hidden = false; $('#slPhone').readOnly = true; $('#slCode').focus();
+          $('#slHint').textContent = 'If this number is registered with the shop, a code is on its way on WhatsApp. It works for 10 minutes.';
+          NPI.busy(btn, false);
+          btn.textContent = 'Connect my account';
+          return;
+        } else {
+          await api('/shop-account/link', { method: 'POST', body: { phone: body.phone, code: body.code } });
+          toast('Shop account connected ✓');
+          render();
+          return;
+        }
+      } catch (err) { NPI.showFieldError(f, err); }
+      NPI.busy(btn, false);
+    });
   });
 
   route(/^\/account\/wishlist$/, async (app) => {

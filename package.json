@@ -8,7 +8,7 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch server/index.js",
     "create-owner": "node --disable-warning=ExperimentalWarning server/create-owner.js",
-    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/api.test.js test/retailos.test.js",
     "sync-catalog": "node --disable-warning=ExperimentalWarning scripts/sync-catalog.js"
   },
   "engines": {

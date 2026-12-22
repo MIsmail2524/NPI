@@ -71,6 +71,7 @@ api.use(S.csrfProtect);
 api.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 api.use('/auth', require('./routes/auth'));
 api.use('/admin', S.requireOwner, require('./routes/admin'));
+api.use('/shop-account', require('./routes/account'));
 api.use('/', require('./routes/store'));
 api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
 app.use('/api', api);
@@ -102,6 +103,8 @@ app.use((err, req, res, next) => {
   if (status >= 500) console.error(new Date().toISOString(), req.method, req.path, err);
   res.status(status).json({ error: status >= 500 ? 'Something went wrong on our side. Please try again.' : err.message, field: err.field });
 });
+
+require('./retailos').start();
 
 app.listen(PORT, HOST, () => {
   console.log(`NPI Global Trading running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);

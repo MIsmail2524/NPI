@@ -7,6 +7,7 @@ const limits = require('../limits');
 const { pricingContext, promoSummaries } = require('../pricing');
 const { categoriesById, toPublic, TAGS } = require('../catalog');
 const { quote, placeOrder, restockOrder, orderWithItems } = require('../orders');
+const retailos = require('../retailos');
 
 const router = express.Router();
 
@@ -135,6 +136,9 @@ router.post('/orders', limits.order, S.requireUser, (req, res) => {
   const expectedTotal = Number.isInteger(req.body?.expectedTotal) ? req.body.expectedTotal : undefined;
   try {
     const out = placeOrder({ userId: req.user.id, items: req.body?.items, customer, expectedTotal });
+    // Send it to the shop's RetailOS (retried in the background until accepted).
+    retailos.queueOrder(out.orderId);
+    retailos.runOnce().catch(() => {});
     res.status(201).json({ code: out.code, total: out.total });
   } catch (err) {
     if (err.quote) return res.status(409).json({ error: err.message, quote: err.quote });

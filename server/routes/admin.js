@@ -56,7 +56,8 @@ router.get('/dashboard', (req, res) => {
   res.json({
     today: rev(startOfToday), week: rev(t - 7 * day), month: rev(t - 30 * day),
     byStatus, series, lowStock, top, recent, counts,
-    promotions: promoSummaries(pricingContext())
+    promotions: promoSummaries(pricingContext()),
+    retailos: require('../retailos').status()
   });
 });
 

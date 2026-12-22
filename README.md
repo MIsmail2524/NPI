@@ -64,6 +64,17 @@ python3 scripts/build_catalog.py
 npm run sync-catalog
 ```
 
+## Connected to the shop (RetailOS)
+
+The website can work together with the shop's own system, RetailOS (billing, credit and installments, recovery, stock). Set the three `RETAILOS_*` values in `.env` (see `.env.example`); the key comes from RetailOS desktop → **Settings → Website → Connect a website**.
+
+- **Orders:** every website order appears in RetailOS **Orders** (marked "website") and the shop gets a WhatsApp message. If RetailOS cannot be reached, the order is sent again automatically (1, 5, 15, 60 minutes …); the Overview page shows any order not sent yet.
+- **Order steps:** when the shop confirms, sends out (with vehicle and driver) or delivers the order in RetailOS, the website order follows (Confirmed → Shipped → Delivered), and the customer gets WhatsApp messages from the shop.
+- **Stock:** stock follows RetailOS every 5 minutes, matched by **SKU = RetailOS product code**. With `RETAILOS_SYNC_PRICES=1` prices follow too.
+- **Shop account:** a logged-in customer opens **My account → Shop account & bills**, enters the phone number the shop has for them and the 6-digit WhatsApp code, and then sees their balance, installment plans, every bill with its items and what is still owed, payments, and shop orders (also those taken by agents or at the counter).
+
+Security: the integration key can only read products and stock, send orders and read their steps; it cannot see customer accounts. A customer's account is shown only after the WhatsApp code proves the phone is theirs. The RetailOS session is kept on this server, encrypted (AES-256-GCM), and never sent to the browser. RetailOS must be HTTPS (plain HTTP only on the same machine).
+
 ## Security
 
 - Passwords hashed with scrypt; generic login errors; 5 wrong attempts lock an account for 15 minutes; rate limits on login, sign-up, orders, contact form and uploads.
@@ -74,6 +85,8 @@ npm run sync-catalog
 - Customers can only see their own orders; the owner dashboard and its files are only served to the logged-in owner.
 - Uploads are checked by their real bytes (JPG/PNG/WEBP/GIF/MP4/WEBM only; SVG/HTML rejected), get random names, have GPS/EXIF data stripped, and are served in a sandbox.
 - Full activity log of owner actions.
+- RetailOS connection: limited-scope key, phone ownership proven by WhatsApp code, encrypted server-side sessions, HTTPS only, rate limits on code requests and code tries.
+- `npm audit` runs in CI on every change; no known vulnerable dependencies.
 
 Run the automated checks with `npm test`.
 
