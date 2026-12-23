@@ -8,18 +8,38 @@
 const NPI_SIMS = (() => {
   const NS = 'http://www.w3.org/2000/svg';
   const META = {
-    torque: { title: 'Torque Wrench', icon: 'wrench', how: 'Drag around the bolt (or press →) to tighten. Set a target — the wrench clicks the moment you reach it.', lesson: 'A click-type wrench stops you over-tightening and stripping threads.' },
-    screw: { title: 'Precision Screwdriver', icon: 'screwdriver', how: 'Drag left ↔ right across the stage (or press →) to drive the screw. Go too fast and the tip cams out.', lesson: 'A Lasertip-style tip bites into the screw head, so you can push harder without slipping.' },
-    hammer: { title: 'Claw Hammer', icon: 'hammer', how: 'Tap, click or press Space when the power bar is in the green zone. Drive the nail in as few strikes as you can.', lesson: 'A steady swing in the sweet spot sinks a nail faster than brute force.' },
-    tape: { title: 'Tape Measure', icon: 'tape', how: 'Drag the yellow hook to pull out the blade. Past 12 ft of standout it starts to sag. Lock it to keep the reading.', lesson: 'A wide, cupped blade stays rigid further, so you can measure alone.' },
-    level: { title: 'Torpedo Level', icon: 'level', how: 'Drag up/down on the stage (or use ↑ ↓) to tilt the shelf until the bubble is centred. On a phone, try the tilt sensor.', lesson: 'The bubble always floats to the high side. Centre it and you are level.' },
-    cutter: { title: 'Diagonal Cutters', icon: 'pliers', how: 'Press and drag downward (or hold ↓) to squeeze the handles. Thicker wire needs a firmer squeeze.', lesson: 'Long handles multiply your hand force about 4.5×, right at the cutting edge.' },
-    knife: { title: 'Utility Knife', icon: 'knife', how: 'Press at the left marker and drag along the dashed line to score the board. Lock the blade first!', lesson: 'A locked blade cuts straighter and safer.' },
-    saw: { title: 'Hand Saw', icon: 'saw', how: 'Drag left ↔ right in long strokes (or tap ← →) to saw through the plank.', lesson: 'Long, even strokes use more of the blade, so you cut faster with less effort.' }
+    torque: { hint: 'Drag around the bolt', title: 'Torque Wrench', icon: 'wrench', how: 'Drag around the bolt (or press →) to tighten. Set a target — the wrench clicks the moment you reach it.', lesson: 'A click-type wrench stops you over-tightening and stripping threads.' },
+    screw: { hint: 'Drag left and right', title: 'Precision Screwdriver', icon: 'screwdriver', how: 'Drag left ↔ right across the stage (or press →) to drive the screw. Go too fast and the tip cams out.', lesson: 'A Lasertip-style tip bites into the screw head, so you can push harder without slipping.' },
+    hammer: { hint: 'Tap in the green zone', title: 'Claw Hammer', icon: 'hammer', how: 'Tap, click or press Space when the power bar is in the green zone. Drive the nail in as few strikes as you can.', lesson: 'A steady swing in the sweet spot sinks a nail faster than brute force.' },
+    tape: { hint: 'Drag the yellow hook', title: 'Tape Measure', icon: 'tape', how: 'Drag the yellow hook to pull out the blade. Past 12 ft of standout it starts to sag. Lock it to keep the reading.', lesson: 'A wide, cupped blade stays rigid further, so you can measure alone.' },
+    level: { hint: 'Drag up or down', title: 'Torpedo Level', icon: 'level', how: 'Drag up/down on the stage (or use ↑ ↓) to tilt the shelf until the bubble is centred. On a phone, try the tilt sensor.', lesson: 'The bubble always floats to the high side. Centre it and you are level.' },
+    cutter: { hint: 'Press and drag down', title: 'Diagonal Cutters', icon: 'pliers', how: 'Press and drag downward (or hold ↓) to squeeze the handles. Thicker wire needs a firmer squeeze.', lesson: 'Long handles multiply your hand force about 4.5×, right at the cutting edge.' },
+    knife: { hint: 'Drag along the line', title: 'Utility Knife', icon: 'knife', how: 'Press at the left marker and drag along the dashed line to score the board. Lock the blade first!', lesson: 'A locked blade cuts straighter and safer.' },
+    saw: { hint: 'Drag left and right', title: 'Hand Saw', icon: 'saw', how: 'Drag left ↔ right in long strokes (or tap ← →) to saw through the plank.', lesson: 'Long, even strokes use more of the blade, so you cut faster with less effort.' }
   };
 
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const vibrate = (ms) => { try { navigator.vibrate?.(ms); } catch { /* unsupported */ } };
+
+  /* Sounds are made in the browser (no files) and are off until the visitor turns them on. */
+  let audio = null;
+  const soundOn = () => { try { return localStorage.getItem('npi_sim_sound') === '1'; } catch { return false; } };
+  function tone(kind) {
+    if (!soundOn()) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      const notes = { click: [[1400, 0.05]], good: [[660, 0.08]], bad: [[160, 0.18]], win: [[523, 0.1], [659, 0.1], [784, 0.18]] }[kind] || [[440, 0.06]];
+      let t = audio.currentTime;
+      for (const [freq, len] of notes) {
+        const o = audio.createOscillator(); const g = audio.createGain();
+        o.type = kind === 'bad' ? 'sawtooth' : 'triangle'; o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.18, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len + 0.02); t += len;
+      }
+    } catch { /* no audio */ }
+  }
+  const best = (key) => { try { return Number(localStorage.getItem(`npi_sim_best_${key}`)) || 0; } catch { return 0; } };
+  const saveBest = (key, v) => { try { localStorage.setItem(`npi_sim_best_${key}`, String(v)); } catch { /* private mode */ } };
 
   function shell(container, key, svgInner, controls = '') {
     const m = META[key];
@@ -28,6 +48,13 @@ const NPI_SIMS = (() => {
       <div class="sim-stage" tabindex="0" role="application" aria-label="${m.title} simulation. ${m.how}">
         <svg viewBox="0 0 400 260" class="sim-svg">${svgInner}</svg>
         <div class="sim-flash" data-ref="flash"></div>
+        <div class="sim-hint" data-ref="hint" aria-hidden="true"><span class="sim-hand">👆</span>${m.hint}</div>
+        <div class="sim-tools">
+          <span class="sim-timer" data-ref="timer" aria-hidden="true"></span>
+          <button type="button" class="sim-icon" data-ref="sound" aria-pressed="${soundOn()}" aria-label="Sound effects" title="Sound effects">${soundOn() ? '🔊' : '🔇'}</button>
+          ${document.fullscreenEnabled ? '<button type="button" class="sim-icon" data-ref="full" aria-label="Full screen" title="Full screen">⛶</button>' : ''}
+        </div>
+        <div class="sim-win" data-ref="win" hidden role="status"></div>
       </div>
       <div class="sim-bar">
         <div class="sim-readout" data-ref="readout" aria-live="polite"></div>
@@ -47,20 +74,68 @@ const NPI_SIMS = (() => {
       f.className = `sim-flash show ${cls}`;
       clearTimeout(f._t);
       f._t = setTimeout(() => { f.className = 'sim-flash'; }, 1100);
+      tone(cls === 'red' ? 'bad' : cls === 'gold' ? 'click' : 'good');
     };
     const listeners = [];
     const on = (el, ev, fn, opts) => { el.addEventListener(ev, fn, opts); listeners.push(() => el.removeEventListener(ev, fn, opts)); };
+
+    // Timer from the first touch; a finished run shows the time and the visitor's best.
+    let started = 0; let won = false; let tick = 0;
+    const begin = () => {
+      q('hint').classList.add('gone');
+      if (started || won) return;
+      started = performance.now();
+      tick = setInterval(() => { q('timer').textContent = `${((performance.now() - started) / 1000).toFixed(1)} s`; }, 100);
+    };
+    const isTool = (e) => e.target.closest?.('.sim-tools, .sim-win');
+    on(stage, 'pointerdown', (e) => { if (!isTool(e)) begin(); });
+    on(stage, 'keydown', (e) => { if (!isTool(e) && e.key !== 'Tab') begin(); });
+    const win = (label = 'Done') => {
+      if (won) return;
+      won = true; clearInterval(tick);
+      const secs = started ? Math.max(0.1, (performance.now() - started) / 1000) : 0;
+      const prev = best(key);
+      const record = secs > 0 && (!prev || secs < prev);
+      if (record) saveBest(key, secs.toFixed(1));
+      const box = q('win');
+      box.innerHTML = `<b>✓ ${label}</b>${secs ? `<span>${secs.toFixed(1)} s${record ? ' · new best! 🏆' : prev ? ` · best ${prev} s` : ''}</span>` : ''}<button type="button" class="sim-btn" data-ref="again">↺ Try again</button>`;
+      box.hidden = false;
+      tone('win');
+      if (!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+        for (let i = 0; i < 26; i++) {
+          const b = document.createElement('i'); b.className = 'sim-burst';
+          b.style.setProperty('--dx', `${(Math.random() - 0.5) * 260}px`); b.style.setProperty('--dy', `${-60 - Math.random() * 140}px`);
+          b.style.background = ['#FFC72C', '#7AB51D', '#ffffff', '#E8B730'][i % 4];
+          stage.append(b); setTimeout(() => b.remove(), 1200);
+        }
+      }
+      box.querySelector('[data-ref="again"]').addEventListener('click', () => q('reset').click());
+    };
+    on(q('reset'), 'click', () => {
+      won = false; started = 0; clearInterval(tick);
+      q('timer').textContent = ''; q('win').hidden = true; q('hint').classList.remove('gone');
+    });
+    on(q('sound'), 'click', () => {
+      const next = !soundOn();
+      try { localStorage.setItem('npi_sim_sound', next ? '1' : '0'); } catch { /* private mode */ }
+      q('sound').textContent = next ? '🔊' : '🔇'; q('sound').setAttribute('aria-pressed', String(next));
+      if (next) tone('good');
+    });
+    if (q('full')) on(q('full'), 'click', () => {
+      if (document.fullscreenElement) document.exitFullscreen?.(); else container.requestFullscreen?.().catch(() => {});
+    });
+
     const drag = (onStart, onMove, onEnd) => {
       let active = false;
-      on(stage, 'pointerdown', (e) => { active = true; stage.setPointerCapture(e.pointerId); onStart?.(toSvg(e), e); e.preventDefault(); });
+      on(stage, 'pointerdown', (e) => { if (isTool(e)) return; active = true; stage.setPointerCapture(e.pointerId); onStart?.(toSvg(e), e); e.preventDefault(); });
       on(stage, 'pointermove', (e) => { if (active) onMove?.(toSvg(e), e); });
       const end = (e) => { if (!active) return; active = false; onEnd?.(toSvg(e), e); };
       on(stage, 'pointerup', end); on(stage, 'pointercancel', end);
     };
     let raf = 0;
     const loop = (fn) => { const step = (t) => { fn(t); raf = requestAnimationFrame(step); }; raf = requestAnimationFrame(step); };
-    const destroy = () => { cancelAnimationFrame(raf); listeners.forEach((f) => f()); container.innerHTML = ''; container.classList.remove('sim'); };
-    return { q, stage, svg, toSvg, flash, on, drag, loop, destroy, readout: (t) => { q('readout').innerHTML = t; } };
+    const destroy = () => { cancelAnimationFrame(raf); clearInterval(tick); listeners.forEach((f) => f()); container.innerHTML = ''; container.classList.remove('sim'); };
+    return { q, stage, svg, toSvg, flash, on, drag, loop, destroy, win, readout: (t) => { q('readout').innerHTML = t; } };
   }
 
   /* ---------------- 1. TORQUE WRENCH ---------------- */
@@ -109,7 +184,7 @@ const NPI_SIMS = (() => {
       torqueNm = Math.max(0, (rot - 90) * 0.12);
       if (torqueNm >= tgt()) {
         torqueNm = tgt(); clicked = true; kick = 6; vibrate(60);
-        s.flash('CLICK!', 'gold');
+        s.flash('CLICK!', 'gold'); s.win('Target torque reached');
         setTimeout(() => { kick = 0; draw(); }, 140);
       }
       draw();
@@ -166,7 +241,7 @@ const NPI_SIMS = (() => {
       if (speed > 2.6) { camouts++; s.flash('CAM-OUT! Slow down', 'red'); vibrate(30); s.stage.classList.add('shake'); setTimeout(() => s.stage.classList.remove('shake'), 300); return; }
       angle += deg;
       depth = clamp(depth + deg / 360 * 14, 0, TOTAL);
-      if (depth >= TOTAL) { done = true; s.flash('FLUSH ✓', 'green'); vibrate(50); }
+      if (depth >= TOTAL) { done = true; s.flash('FLUSH ✓', 'green'); vibrate(50); s.win(`Screw driven flush${camouts ? ` (${camouts} cam-out${camouts === 1 ? '' : 's'})` : ''}`); }
       draw();
     };
     s.drag((p) => { lastX = p.x; lastT = performance.now(); },
@@ -221,7 +296,7 @@ const NPI_SIMS = (() => {
       if (sunk >= 80) {
         done = true;
         if (!bestHits || hits < bestHits) { bestHits = hits; NPI.store.set('npi_sim_hammer_best', hits); }
-        setTimeout(() => s.flash(`DRIVEN IN ${hits}!`, 'gold'), 500);
+        setTimeout(() => { s.flash(`DRIVEN IN ${hits}!`, 'gold'); s.win(`Nail in with ${hits} strike${hits === 1 ? '' : 's'}`); }, 500);
       }
       draw();
       setTimeout(() => { swinging = 0; draw(); }, 130);
@@ -300,6 +375,7 @@ const NPI_SIMS = (() => {
       s.q('lock').textContent = locked ? '🔒 Locked' : '🔓 Lock';
       s.q('lock').setAttribute('aria-pressed', String(locked));
       if (!locked) retract(); draw();
+      if (locked && ext > 20) s.win('Reading locked');
     });
     s.on(s.q('reset'), 'click', () => { locked = false; s.q('lock').textContent = '🔓 Lock'; retract(); });
     draw();
@@ -330,7 +406,7 @@ const NPI_SIMS = (() => {
       s.q('bubble').setAttribute('cx', String(200 + off));
       const isLevel = Math.abs(angle) < 0.25;
       s.q('bubble').setAttribute('stroke', isLevel ? '#7AB51D' : '#C79A1E');
-      if (isLevel && !wasLevel) { s.flash('LEVEL ✓', 'green'); vibrate(40); }
+      if (isLevel && !wasLevel) { s.flash('LEVEL ✓', 'green'); vibrate(40); s.win('Shelf is level'); }
       wasLevel = isLevel;
       s.readout(`<span class="ro-big">${angle >= 0 ? '+' : ''}${angle.toFixed(1)}°</span><span>${isLevel ? '<b class="ok">Perfectly level</b>' : angle > 0 ? 'Right side is low: drag up' : 'Right side is high: drag down'}</span>`);
     };
@@ -386,7 +462,7 @@ const NPI_SIMS = (() => {
     const setClose = (v) => {
       close = clamp(v, 0, 1);
       if (!cut && close >= need()) {
-        cut = true; vibrate(50); s.flash('SNIP!', 'gold');
+        cut = true; vibrate(50); s.flash('SNIP!', 'gold'); s.win('Wire cut');
         const sp = s.q('spark'); sp.setAttribute('opacity', '1'); setTimeout(() => sp.setAttribute('opacity', '0'), 160);
         const t0 = performance.now();
         const step = (t) => { fly = clamp((t - t0) / 600, 0, 1); draw(); if (fly < 1) requestAnimationFrame(step); };
@@ -441,7 +517,7 @@ const NPI_SIMS = (() => {
       pts.push(pt);
       s.q('blade').setAttribute('transform', `translate(${pt.x} ${pt.y})`);
       if (maxX >= 336) {
-        done = true; cutting = false; vibrate(50); s.flash('CLEAN CUT!', 'green');
+        done = true; cutting = false; vibrate(50); s.flash('CLEAN CUT!', 'green'); s.win('Board scored');
         s.q('blade').setAttribute('opacity', '0');
         s.q('bottom').classList.add('sim-drop');
       }
@@ -450,7 +526,7 @@ const NPI_SIMS = (() => {
     s.on(s.stage, 'keydown', (e) => {
       if (e.key === 'ArrowRight' && !done) {
         maxX = Math.min(340, maxX + 10); pts.push({ x: maxX, y: 130 + (locked ? 0 : (Math.random() - 0.5) * 9) });
-        if (maxX >= 336) { done = true; s.q('bottom').classList.add('sim-drop'); s.flash('CLEAN CUT!', 'green'); }
+        if (maxX >= 336) { done = true; s.q('bottom').classList.add('sim-drop'); s.flash('CLEAN CUT!', 'green'); s.win('Board scored'); }
         draw(); e.preventDefault();
       }
     });
@@ -503,7 +579,7 @@ const NPI_SIMS = (() => {
       strokeLen += Math.abs(dx);
       depth = clamp(depth + Math.abs(dx) * 0.045 * (strokeLen > 40 ? 1.4 : 0.6), 0, DEPTH);
       if (Math.random() < 0.35) dust();
-      if (depth >= DEPTH) { done = true; vibrate(60); s.flash('THROUGH!', 'gold'); }
+      if (depth >= DEPTH) { done = true; vibrate(60); s.flash('THROUGH!', 'gold'); s.win('Sawn through'); }
       draw();
     };
     s.drag((p) => { lastX = p.x; }, (p) => { move(p.x - lastX); lastX = p.x; });
