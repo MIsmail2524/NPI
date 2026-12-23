@@ -274,7 +274,10 @@
   }
 
   async function getQuote() {
-    if (!state.cart.length) return { lines: [], subtotal: 0, savings: 0, delivery: 0, total: 0, toFreeDelivery: 0, freeDeliveryOver: 0 };
+    if (!state.cart.length) {
+      state.lastQuote = { lines: [], subtotal: 0, savings: 0, delivery: 0, total: 0, toFreeDelivery: 0, freeDeliveryOver: 0 };
+      return state.lastQuote;
+    }
     const q = await api('/cart/quote', { method: 'POST', body: { items: state.cart } });
     // drop products that no longer exist
     const gone = q.lines.filter((l) => l.problem === 'unavailable').map((l) => l.productId);
@@ -1118,6 +1121,22 @@
   });
 
   /* ---------------- PRODUCT ---------------- */
+  const waNumber = () => (state.store?.settings.contact_whatsapp || '').replace(/[^0-9]/g, '').replace(/^0/, '92');
+  const waLinkFor = (text) => `https://wa.me/${waNumber()}?text=${encodeURIComponent(text)}`;
+  /** "Often bought together": this product plus up to two in-stock ones from the same shelf. */
+  function bundleHTML(p, related) {
+    if (p.stock.status === 'out') return '';
+    const extra = related.filter((r) => r.stock.status !== 'out' && r.category?.id === p.category?.id).slice(0, 2);
+    if (!extra.length) return '';
+    const items = [p, ...extra];
+    return html`<div class="bundle" id="bundle"><h4>Often bought together</h4>
+      <div class="bundle-items">${items.map((it, i) => html`<label class="bundle-item">
+        <input type="checkbox" data-bundle="${it.id}" checked ${i === 0 ? 'disabled' : ''}>
+        <span class="bundle-img">${photo(it.images?.[0], '')}</span>
+        <span class="bundle-name">${i === 0 ? html`<b>This item:</b> ` : ''}${it.name}</span>
+        <span class="mono">${money(it.pricing.price)}</span></label>`)}</div>
+      <div class="bundle-foot"><span>Together: <b class="mono" id="bundleTotal"></b></span><button class="btn btn-primary btn-sm" type="button" id="bundleAdd"></button></div></div>`;
+  }
   route(/^\/product\/([a-z0-9-]+)$/, async (app, [slug]) => {
     const { product: p, reviews, related, canReview } = await productData(slug);
     prefetched.delete(slug);
@@ -1136,7 +1155,7 @@
         <div class="crumbs"><a href="/" data-link>Home</a> / <a href="/shop" data-link>Shop</a> / ${p.category ? html`<a href="/shop?category=${p.category.slug}" data-link>${p.category.name}</a> / ` : ''}${p.name}</div><br>
         <div class="pdp">
           <div class="pdp-gallery">
-            ${p.images.length ? html`<div class="pdp-label">▶ Product video: see it working</div><div class="pdp-video" id="pdpVideo"></div><div class="pdp-label">📷 Photos (${media.length}): hover to magnify</div>` : ''}
+            ${p.images.length ? html`<div class="pdp-label">▶ Product video: see it working</div><div class="pdp-video" id="pdpVideo"></div><div class="pdp-label">📷 Photos (${media.length}): ${matchMedia('(hover: none)').matches ? 'swipe to see more' : 'hover to magnify'}</div>` : ''}
             <div id="pdpPhotos">
             <div class="pdp-stage stage-dark" id="pdpStage">
               <div id="pdpView">${p.images.length ? reel(p, { eager: true, tag: '▶ In action' }) : html`<div class="reel"><span class="no-photo">📷</span></div>`}</div>
@@ -1165,11 +1184,15 @@
               <div class="qty"><button type="button" id="qDec" aria-label="Decrease">−</button><input id="qInput" type="number" min="1" max="${max}" value="1" aria-label="Quantity"><button type="button" id="qInc" aria-label="Increase">+</button></div>
               <button class="btn btn-primary btn-lg" type="button" id="addBtn">Add to cart</button>
               <button class="btn btn-dark btn-lg" type="button" id="buyNow">Buy now</button>
-            </div>` : html`<div class="bulk-hint">This tool is out of stock right now. <a href="/contact" data-link>Ask us</a> when it's back, or save it ♡.</div>`}
+            </div>
+            <div class="buy-live" id="buyLive" aria-live="polite"></div>` : html`<div class="bulk-hint">This tool is out of stock right now. <a href="/contact" data-link>Ask us</a> when it's back, or save it ♡.</div>`}
             <div class="buy-row">
               <button class="btn btn-ghost-dark btn-sm" type="button" data-wish="${p.id}">${state.wish.includes(p.id) ? '♥' : '♡'}</button>
+              <button class="btn btn-ghost-dark btn-sm" type="button" id="shareBtn">↗ Share</button>
+              ${waNumber() ? html`<a class="btn btn-ghost-dark btn-sm" target="_blank" rel="noopener noreferrer" href="${waLinkFor(`Assalam o Alaikum, I have a question about ${p.name} (${location.origin}/product/${p.slug})`)}">💬 Ask on WhatsApp</a>` : ''}
               ${isOwner ? html`<a class="btn btn-green btn-sm" href="/admin#/products/${p.id}">✎ Edit this product</a>` : ''}
             </div>
+            ${bundleHTML(p, related)}
             <a class="link-btn" href="/finder" data-link data-feature="finder">🧭 Not sure it's the right tool? Ask the Tool Finder</a>
             <div class="assure"><div><b>🛡</b>Genuine &amp; warranty</div><div><b>💵</b>Cash on delivery</div><div><b>↩</b>Easy returns</div></div>
             <div>
@@ -1290,17 +1313,77 @@
     $$('.tab-btn', app).forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
     $$('[data-tabjump]', app).forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); showTab(a.dataset.tabjump); $('#reviews').scrollIntoView({ behavior: 'smooth', block: 'center' }); }));
     $$('a[href="#try"]', app).forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); $('#try').scrollIntoView({ behavior: 'smooth', block: 'center' }); }));
-    // qty & buy
+    // qty & buy, with the live price from the server (deals and bulk discount included)
     const qIn = $('#qInput');
     const qty = () => Math.max(1, Math.min(max, Number.parseInt(qIn?.value, 10) || 1));
-    $('#qDec')?.addEventListener('click', () => { qIn.value = String(Math.max(1, qty() - 1)); });
-    $('#qInc')?.addEventListener('click', () => {
-      const n = qty() + 1;
-      if (n > max) { toast(`Only ${max} in stock.`, { type: 'warn' }); return; }
-      qIn.value = String(n);
-      if (p.bulk && n === p.bulk.minQty) toast(`🎉 Bulk discount unlocked: ${p.bulk.percent}% off!`);
+    let liveSeq = 0; let liveTimer = null;
+    const updateLive = () => {
+      const box = $('#buyLive'); if (!box) return;
+      clearTimeout(liveTimer);
+      liveTimer = setTimeout(async () => {
+        const n = qty(); const mine = ++liveSeq;
+        let line;
+        try { line = (await api('/cart/quote', { method: 'POST', body: { items: [{ productId: p.id, qty: n }] } })).lines[0]; } catch { return; }
+        if (mine !== liveSeq || !line || line.problem === 'unavailable') return;
+        const S = state.store.settings;
+        const freeOver = Number(S.free_delivery_over) || 0;
+        const inCart = (state.lastQuote?.subtotal || 0);
+        const after = inCart + line.lineTotal;
+        const bulk = p.bulk;
+        mount(box, html`
+          <div class="live-total"><span>${line.qty} × ${money(line.unit)}</span><b class="mono">${money(line.lineTotal)}</b></div>
+          ${line.unit < line.listUnit ? html`<div class="live-save">You save ${money((line.listUnit - line.unit) * line.qty)} ${line.label ? html`<span class="label">${line.label}</span>` : ''}</div>` : ''}
+          ${bulk ? (line.qty >= bulk.minQty
+            ? html`<div class="live-bulk done">📦 Bulk price unlocked: ${bulk.percent}% off each</div>`
+            : html`<div class="live-bulk"><span>Add <b>${bulk.minQty - line.qty}</b> more for ${bulk.percent}% off each</span><div class="bar"><span data-w="${(line.qty / bulk.minQty) * 100}"></span></div></div>`) : ''}
+          ${freeOver ? (after >= freeOver
+            ? html`<div class="live-ship done">🚚 Free delivery${inCart ? ' with your cart' : ''}</div>`
+            : html`<div class="live-ship">🚚 ${money(freeOver - after)} more${inCart ? ' (with your cart)' : ''} for free delivery</div>`) : ''}`);
+        const sb = $('#sbTotal'); if (sb) sb.textContent = `${line.qty} × · ${money(line.lineTotal)}`;
+      }, 150);
+    };
+    const setQty = (n) => {
+      if (n > max) { toast(`Only ${max} in stock.`, { type: 'warn' }); n = max; }
+      const before = qty();
+      qIn.value = String(Math.max(1, n));
+      if (p.bulk && before < p.bulk.minQty && qty() >= p.bulk.minQty) toast(`🎉 Bulk discount unlocked: ${p.bulk.percent}% off!`);
+      updateLive();
+    };
+    $('#qDec')?.addEventListener('click', () => setQty(qty() - 1));
+    $('#qInc')?.addEventListener('click', () => setQty(qty() + 1));
+    qIn?.addEventListener('input', () => { if (qIn.value !== '') setQty(Number.parseInt(qIn.value, 10) || 1); });
+    qIn?.addEventListener('blur', () => { qIn.value = String(qty()); });
+    getQuote().catch(() => null).finally(updateLive);
+    // share: the phone's own share sheet, or copy the link
+    $('#shareBtn')?.addEventListener('click', async () => {
+      const url = `${location.origin}/product/${p.slug}`;
+      try {
+        if (navigator.share) { await navigator.share({ title: p.name, text: `${p.name} – ${money(pr.price)}`, url }); return; }
+        await navigator.clipboard.writeText(url); toast('Link copied ✓ Paste it in WhatsApp or anywhere.');
+      } catch { /* closed the share sheet */ }
     });
-    $('#addBtn')?.addEventListener('click', (e) => addToCart(p, qty(), e.currentTarget));
+    // often bought together
+    if ($('#bundle')) {
+      const pick = () => [p, ...related].filter((it) => $(`[data-bundle="${it.id}"]`)?.checked);
+      const drawBundle = () => {
+        const chosen = pick();
+        $('#bundleTotal').textContent = money(chosen.reduce((a, it) => a + it.pricing.price, 0));
+        $('#bundleAdd').textContent = chosen.length > 1 ? `Add all ${chosen.length} to cart` : 'Add to cart';
+      };
+      $('#bundle').addEventListener('change', drawBundle);
+      $('#bundleAdd').addEventListener('click', (e) => {
+        const chosen = pick();
+        for (const it of chosen) {
+          const line = state.cart.find((i) => i.productId === it.id);
+          if (line) line.qty = Math.min(999, line.qty + 1); else state.cart.push({ productId: it.id, qty: 1 });
+        }
+        saveCart(); flyToCart(e.currentTarget, p); setTimeout(() => updateCartCount(true), 600);
+        toast(`Added ${chosen.length} items`, { action: 'View cart', onAction: openDrawer });
+        getQuote().catch(() => null).finally(updateLive);
+      });
+      drawBundle();
+    }
+    $('#addBtn')?.addEventListener('click', (e) => { addToCart(p, qty(), e.currentTarget); getQuote().catch(() => null).finally(updateLive); });
     $('#buyNow')?.addEventListener('click', () => {
       const line = state.cart.find((i) => i.productId === p.id);
       if (line) line.qty = Math.max(line.qty, qty()); else state.cart.push({ productId: p.id, qty: qty() });
@@ -1326,7 +1409,7 @@
     // sticky buy bar once the main buy button scrolls away
     if ($('#buyRow')) {
       const sb = $('#stickyBuy');
-      mount(sb, html`<span class="sb-name">${p.name}</span><span class="price">${money(pr.price)}</span><button class="btn btn-primary btn-sm" type="button" id="sbAdd">Add to cart</button>`);
+      mount(sb, html`<span class="sb-name">${p.name}</span><span class="price" id="sbTotal">${money(pr.price)}</span><button class="btn btn-primary btn-sm" type="button" id="sbAdd">Add to cart</button>`);
       $('#sbAdd').addEventListener('click', (e) => addToCart(p, qty(), e.currentTarget));
       const io2 = new IntersectionObserver((ents) => {
         const show = !ents[0].isIntersecting && ents[0].boundingClientRect.top < 0;
@@ -1377,44 +1460,131 @@
     const q = await getQuote();
     const saved = NPI.store.get('npi_ship', {});
     const u = state.user;
-    mount(app, html`<div class="page-head"><div class="wrap"><div class="eyebrow">Step 3 of 3</div><h1>Checkout</h1></div></div>
+    const CITIES = ['Karachi', 'Lahore', 'Islamabad', 'Rawalpindi', 'Faisalabad', 'Multan', 'Gujranwala', 'Sargodha', 'Sialkot', 'Peshawar', 'Quetta',
+      'Hyderabad', 'Bahawalpur', 'Sukkur', 'Abbottabad', 'Gujrat', 'Sahiwal', 'Jhang', 'Sheikhupura', 'Rahim Yar Khan', 'Mardan', 'Okara', 'Kasur', 'Dera Ghazi Khan', 'Mianwali', 'Khushab', 'Bhalwal'];
+    mount(app, html`<div class="page-head"><div class="wrap"><div class="eyebrow">Last step</div><h1>Checkout</h1></div></div>
       <section class="section-tight"><div class="wrap checkout-layout">
         <form class="form-card" id="coForm" novalidate>
-          <div class="steps"><span class="done">Cart</span><span class="done">Account</span><span class="now">Details</span></div>
-          <h3>Delivery details</h3><br>
+          <div class="steps"><a class="done" href="/cart" data-link>Cart</a><span class="done">Account</span><span class="now" aria-current="step">Details</span></div>
+          <h3>Delivery details <span class="co-progress" id="coProgress" aria-live="polite"></span></h3><br>
           <div class="field-row">
-            <div class="field"><label for="coName">Full name</label><input id="coName" name="name" required maxlength="80" autocomplete="name" value="${saved.name || u.name}"></div>
-            <div class="field"><label for="coPhone">Phone / WhatsApp</label><input id="coPhone" name="phone" required maxlength="30" inputmode="tel" autocomplete="tel" placeholder="03xx xxxxxxx" value="${saved.phone || u.phone || ''}"></div>
+            <div class="field" data-check="name"><label for="coName">Full name</label><input id="coName" name="name" required maxlength="80" autocomplete="name" value="${saved.name || u.name}"><span class="field-msg"></span></div>
+            <div class="field" data-check="phone"><label for="coPhone">Phone / WhatsApp</label><input id="coPhone" name="phone" required maxlength="20" inputmode="tel" autocomplete="tel" placeholder="0300 1234567" value="${saved.phone || u.phone || ''}"><span class="field-msg">We send order updates here on WhatsApp.</span></div>
           </div>
-          <div class="field"><label for="coCity">City</label><input id="coCity" name="city" required maxlength="60" autocomplete="address-level2" value="${saved.city || ''}"></div>
-          <div class="field"><label for="coAddr">Full address</label><textarea id="coAddr" name="address" required maxlength="300" autocomplete="street-address" placeholder="House / shop no, street, area">${saved.address || ''}</textarea></div>
-          <div class="field"><label for="coNotes">Order notes (optional)</label><textarea id="coNotes" name="notes" maxlength="500" placeholder="Landmark, delivery time, company name for invoice…"></textarea></div>
+          <div class="field" data-check="city"><label for="coCity">City</label><input id="coCity" name="city" required maxlength="60" autocomplete="address-level2" list="coCities" value="${saved.city || ''}"><datalist id="coCities">${CITIES.map((c) => html`<option value="${c}"></option>`)}</datalist><span class="field-msg"></span></div>
+          <div class="field" data-check="address"><label for="coAddr">Full address</label><textarea id="coAddr" name="address" required maxlength="300" autocomplete="street-address" placeholder="House / shop no, street, area, nearby landmark">${saved.address || ''}</textarea><span class="field-msg"></span></div>
+          <details class="co-notes" ${saved.notes ? 'open' : ''}><summary>Add a note for the shop (optional)</summary>
+            <div class="field"><label for="coNotes" class="sr-only">Order notes</label><textarea id="coNotes" name="notes" maxlength="500" placeholder="Delivery time, company name for invoice…"></textarea><span class="field-msg" id="notesCount">0 / 500</span></div></details>
           <h3>Payment</h3><br>
-          <div class="pay-options">
-            <label class="pay-option"><input type="radio" name="payment" value="cod" checked><div><b>💵 Cash on delivery</b><span>Pay in cash when your tools arrive.</span></div></label>
-            <label class="pay-option"><input type="radio" name="payment" value="bank"><div><b>🏦 Bank transfer</b><span>We'll show our account details after you place the order.</span></div></label>
-          </div><br>
-          <button class="btn btn-primary btn-lg btn-block" type="submit" id="placeBtn">Place order · ${money(q.total)}</button>
+          <div class="pay-options" role="radiogroup" aria-label="Payment">
+            <label class="pay-option"><input type="radio" name="payment" value="cod" checked><div><b>💵 Cash on delivery</b><span>Pay in cash when your order arrives.</span></div></label>
+            <label class="pay-option"><input type="radio" name="payment" value="bank"><div><b>🏦 Bank transfer</b><span>Our account details are shown after you place the order. Use the order number as reference.</span></div></label>
+          </div>
+          <label class="remember"><input type="checkbox" id="coRemember" ${saved.name ? 'checked' : ''}> Remember my delivery details on this device</label>
+          <button class="btn btn-primary btn-lg btn-block" type="submit" id="placeBtn"></button>
           <div class="secure-note">🔒 Your details are sent securely and only used for this delivery.</div>
         </form>
-        <aside class="summary-card" id="coSummary"><h3>Your order</h3>${linesHTML(q)}${summaryHTML(q)}</aside>
+        <aside class="summary-card" id="coSummary" aria-label="Your order"></aside>
       </div></section>`);
-    $$('#coSummary .qty, #coSummary .line-remove').forEach((n) => n.remove());
-    $('#coForm').addEventListener('submit', async (e) => {
-      e.preventDefault(); const f = e.currentTarget; const btn = $('#placeBtn');
-      const d = NPI.formData(f);
-      for (const k of ['name', 'phone', 'city', 'address']) {
-        if (!d[k].trim()) { NPI.showFieldError(f, { message: 'Please fill in this field.', field: k }); return; }
+
+    // Order summary: quantities can still be changed here; prices are re-checked by the server.
+    const drawSummary = (quote) => {
+      if (!state.cart.length) { go('/cart', { replace: true }); return; }
+      const count = state.cart.reduce((a, i) => a + i.qty, 0);
+      mount($('#coSummary'), html`<h3>Your order <span class="muted small">(${count} item${count === 1 ? '' : 's'})</span></h3>${freeShipHTML(quote)}${linesHTML(quote)}${summaryHTML(quote)}`);
+      $('#placeBtn').textContent = `Place order · ${money(quote.total)}`;
+    };
+    drawSummary(q);
+    let reQuote = null;
+    wireCartLines($('#coSummary'), () => {
+      clearTimeout(reQuote);
+      $('#coSummary').classList.add('updating');
+      reQuote = setTimeout(async () => {
+        try { drawSummary(await getQuote()); } finally { $('#coSummary')?.classList.remove('updating'); }
+      }, 200);
+    });
+
+    // Checks while typing: a tick when a box is right, a plain message when not.
+    const f = $('#coForm');
+    const digits = (v) => v.replace(/[^0-9]/g, '');
+    const CHECKS = {
+      name: (v) => (v.trim().length >= 3 ? '' : 'Please write your full name.'),
+      phone: (v) => {
+        const d = digits(v);
+        if (/^(?:92|0)?3\d{9}$/.test(d)) return '';
+        if (d.length >= 10 && d.length <= 13) return '';
+        return 'Write a mobile number like 0300 1234567.';
+      },
+      city: (v) => (v.trim().length >= 3 ? '' : 'Which city should we deliver to?'),
+      address: (v) => (v.trim().length >= 10 ? '' : 'Add house or shop number and street, so the rider can find you.')
+    };
+    const fieldOf = (name) => f.querySelector(`[data-check="${name}"]`);
+    const check = (name, show) => {
+      const box = fieldOf(name); const input = box.querySelector('input, textarea');
+      const problem = CHECKS[name](input.value);
+      if (show || box.classList.contains('touched')) {
+        box.classList.toggle('valid', !problem); box.classList.toggle('invalid', Boolean(problem));
+        input.setAttribute('aria-invalid', String(Boolean(problem)));
+        const msg = box.querySelector('.field-msg');
+        if (problem) msg.textContent = problem;
+        else if (name === 'phone') msg.textContent = 'We send order updates here on WhatsApp.';
+        else msg.textContent = '';
       }
+      return !problem;
+    };
+    const progress = () => {
+      const done = Object.keys(CHECKS).filter((n) => !CHECKS[n](fieldOf(n).querySelector('input, textarea').value)).length;
+      $('#coProgress').textContent = done === 4 ? '✓ all set' : `${done} of 4 done`;
+    };
+    for (const name of Object.keys(CHECKS)) {
+      const input = fieldOf(name).querySelector('input, textarea');
+      input.addEventListener('input', () => { check(name, false); progress(); });
+      input.addEventListener('blur', () => {
+        if (!input.value.trim()) return;
+        fieldOf(name).classList.add('touched');
+        if (name === 'phone') {
+          // 03001234567 / +923001234567 → 0300 1234567
+          const d = digits(input.value);
+          const local = d.startsWith('92') && d.length === 12 ? `0${d.slice(2)}` : d;
+          if (/^03\d{9}$/.test(local)) input.value = `${local.slice(0, 4)} ${local.slice(4)}`;
+        }
+        if (name === 'city') {
+          const hit = CITIES.find((c) => c.toLowerCase() === input.value.trim().toLowerCase());
+          if (hit) input.value = hit;
+        }
+        check(name, true); progress();
+      });
+      if (input.value.trim()) { fieldOf(name).classList.add('touched'); check(name, true); }
+    }
+    progress();
+    $('#coNotes').addEventListener('input', (e) => { $('#notesCount').textContent = `${e.target.value.length} / 500`; });
+
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); const btn = $('#placeBtn');
+      const bad = Object.keys(CHECKS).filter((n) => !check(n, true));
+      if (bad.length) {
+        const first = fieldOf(bad[0]).querySelector('input, textarea');
+        first.focus(); first.scrollIntoView({ behavior: NPI.prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+        toast(bad.length === 1 ? 'One box needs a look.' : `${bad.length} boxes need a look.`, { type: 'warn' });
+        return;
+      }
+      const d = NPI.formData(f);
       NPI.busy(btn, true, 'Placing order…');
       try {
-        NPI.store.set('npi_ship', { name: d.name, phone: d.phone, city: d.city, address: d.address });
+        if ($('#coRemember').checked) NPI.store.set('npi_ship', { name: d.name, phone: d.phone, city: d.city, address: d.address });
+        else NPI.store.set('npi_ship', {});
         const out = await api('/orders', { method: 'POST', body: { ...d, items: state.cart, expectedTotal: state.lastQuote?.total } });
         state.cart = []; saveCart();
         go(`/order/${out.code}?new=1`, { replace: true });
       } catch (err) {
         NPI.busy(btn, false);
-        if (err.status === 409) { toast(err.message, { type: 'warn', ms: 6000 }); render(); return; }
+        if (err.status === 409) {
+          // Prices or stock changed: show the new summary right here, keep what was typed.
+          toast(err.message, { type: 'warn', ms: 6000 });
+          drawSummary(err.data?.quote ? (state.lastQuote = err.data.quote) : await getQuote());
+          $('#coSummary').classList.add('just-updated');
+          return;
+        }
         NPI.showFieldError(f, err);
       }
     });
@@ -1446,15 +1616,40 @@
       <div class="form-card">
         <div class="order-top"><span class="order-code">${o.code}</span><span class="status status-${o.status}">${o.status}</span></div>
         <p class="muted">Placed ${NPI.dateTime(o.createdAt)} · ${o.payment === 'cod' ? 'Cash on delivery' : 'Bank transfer'}</p>
-        ${trackerHTML(o.status)}
+        <div id="orderTracker" aria-live="polite">${trackerHTML(o.status)}</div>
         ${bank && o.status !== 'cancelled' ? html`<h4>Bank transfer details</h4><div class="bank-box">${bank}\nReference: ${o.code}</div><br>` : ''}
         ${o.items.map((it) => html`<div class="line"><div class="line-img">${photo(it.image)}</div><div>${it.slug ? html`<a class="line-name" href="/product/${it.slug}" data-link>${it.name}</a>` : html`<span class="line-name">${it.name}</span>`}<div class="line-meta">${it.qty} × ${money(it.unit)} ${it.label ? html`· <span class="label">${it.label}</span>` : ''}</div></div><div class="line-right"><span class="line-total">${money(it.lineTotal)}</span></div></div>`)}
         <br>${summaryHTML(o)}
         <br><p class="muted">Deliver to: ${o.customer.address}, ${o.customer.city}</p>
-        ${o.status === 'pending' ? html`<button class="btn btn-ghost-dark btn-sm" type="button" id="cancelOrder">Cancel this order</button>` : ''}
+        <div class="buy-row">
+          <button class="btn btn-ghost-dark btn-sm" type="button" id="copyCode">⧉ Copy order number</button>
+          ${waNumber() ? html`<a class="btn btn-ghost-dark btn-sm" target="_blank" rel="noopener noreferrer" href="${waLinkFor(`Assalam o Alaikum, about my order ${o.code} (${money(o.total)}).`)}">💬 WhatsApp the shop</a>` : ''}
+          ${o.status === 'pending' ? html`<button class="btn btn-ghost-dark btn-sm" type="button" id="cancelOrder">Cancel this order</button>` : ''}
+        </div>
       </div><br><a class="btn btn-primary btn-block" href="/shop" data-link>Continue shopping</a>
     </div></section>`);
     if (isNew) { confetti(); history.replaceState({}, '', `/order/${o.code}`); }
+    $('#copyCode').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(o.code); toast('Order number copied ✓'); } catch { toast(`Your order number: ${o.code}`); }
+    });
+    // The order moves on by itself while the page is open (confirmed, shipped, delivered).
+    if (!['delivered', 'cancelled'].includes(o.status)) {
+      let last = o.status;
+      const watch = setInterval(async () => {
+        if (document.hidden) return;
+        try {
+          const { order: n } = await api(`/orders/${encodeURIComponent(o.code)}`);
+          if (n.status !== last) {
+            last = n.status;
+            mount($('#orderTracker'), trackerHTML(n.status));
+            $('#orderTracker').classList.add('just-updated');
+            toast(`Your order is now: ${n.status === 'pending' ? 'placed' : n.status}`);
+            if (['delivered', 'cancelled'].includes(n.status)) clearInterval(watch);
+          }
+        } catch { /* offline: next minute */ }
+      }, 60_000);
+      state.cleanup.push(() => clearInterval(watch));
+    }
     $('#cancelOrder')?.addEventListener('click', async () => {
       if (!await NPI.confirmBox({ title: 'Cancel this order?', text: 'The items will be released back to stock.', ok: 'Yes, cancel', danger: true })) return;
       try { await api(`/orders/${encodeURIComponent(o.code)}/cancel`, { method: 'POST', body: {} }); toast('Order cancelled'); render(); }
