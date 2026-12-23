@@ -438,11 +438,38 @@
   const routes = [];
   const route = (re, fn) => routes.push({ re, fn });
 
+  /** Smooth change between pages where the browser supports it. A slow
+      network never freezes the screen: after 700 ms the new page simply
+      appears when its data arrives. */
+  function transition(run) {
+    if (!document.startViewTransition || NPI.prefersReducedMotion()) { run(); return; }
+    const t = document.startViewTransition(() => Promise.race([run(), new Promise((r) => setTimeout(r, 700))]));
+    t.finished.finally(() => $$('[data-vt]').forEach((el) => { el.style.viewTransitionName = ''; el.removeAttribute('data-vt'); }));
+  }
   function go(path, { replace = false } = {}) {
     if (path === location.pathname + location.search) { render(); return; }
     history[replace ? 'replaceState' : 'pushState']({}, '', path);
-    render();
+    transition(render);
   }
+
+  /* Product pages load before the click: data is fetched when a finger or
+     pointer rests on a product link. */
+  const prefetched = new Map();
+  function productData(slug) {
+    const hit = prefetched.get(slug);
+    if (hit && Date.now() - hit.at < 30_000) return hit.promise;
+    const promise = api(`/products/${encodeURIComponent(slug)}`);
+    promise.catch(() => prefetched.delete(slug));
+    prefetched.set(slug, { at: Date.now(), promise });
+    return promise;
+  }
+  const warm = (e) => {
+    const a = e.target.closest?.('a[href^="/product/"]');
+    const m = a?.getAttribute('href').match(/^\/product\/([a-z0-9-]+)$/);
+    if (m && navigator.connection?.saveData !== true) productData(m[1]);
+  };
+  document.addEventListener('pointerover', warm, { passive: true });
+  document.addEventListener('touchstart', warm, { passive: true });
 
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
@@ -452,6 +479,9 @@
     if (url.origin !== location.origin || url.pathname.startsWith('/admin') || url.pathname.startsWith('/uploads') || url.pathname.startsWith('/api')) return;
     e.preventDefault();
     closeDrawer(); $('#mainNav').classList.remove('open');
+    // The product photo flies from the card into the product page.
+    const img = url.pathname.startsWith('/product/') && a.closest('.card')?.querySelector('.reel-img.is-on, img');
+    if (img && document.startViewTransition) { img.style.viewTransitionName = 'product-hero'; img.setAttribute('data-vt', ''); }
     go(url.pathname + url.search);
   });
   window.addEventListener('popstate', render);
@@ -700,64 +730,212 @@
   }
 
   /* ---------------- SHOP ---------------- */
+  /* Whole catalogue, kept for a minute so filters answer instantly. */
+  async function catalog() {
+    if (state.catalog && Date.now() - state.catalog.at < 60_000) return state.catalog.products;
+    const { products } = await api('/products?limit=200');
+    state.catalog = { at: Date.now(), products: remember(products) };
+    return products;
+  }
+  const SORTS = {
+    featured: (a, b) => (b.featured - a.featured) || (b.pricing.onSale - a.pricing.onSale) || (b.sold - a.sold),
+    popular: (a, b) => b.sold - a.sold,
+    discount: (a, b) => b.pricing.savePercent - a.pricing.savePercent,
+    price_asc: (a, b) => a.pricing.price - b.pricing.price,
+    price_desc: (a, b) => b.pricing.price - a.pricing.price,
+    newest: (a, b) => b.createdAt - a.createdAt,
+    name: (a, b) => a.name.localeCompare(b.name)
+  };
+  const SORT_NAMES = [['featured', 'Recommended'], ['popular', 'Best selling'], ['discount', 'Biggest discount'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['newest', 'Newest'], ['name', 'Name A–Z']];
+  const PAGE = 24;
+  /** Animate a change of the grid (cards slide to their new places). */
+  function morph(update) {
+    if (document.startViewTransition && !NPI.prefersReducedMotion()) document.startViewTransition(update);
+    else update();
+  }
+
   route(/^\/shop$/, async (app, _m, query) => {
     const cats = state.store.categories;
     const f = {
-      category: query.get('category') || '', q: query.get('q') || '', sort: query.get('sort') || 'featured',
-      onSale: query.get('sale') === '1', inStock: query.get('stock') === '1'
+      category: query.get('category') || '', q: query.get('q') || '', sort: SORTS[query.get('sort')] ? query.get('sort') : 'featured',
+      onSale: query.get('sale') === '1', inStock: query.get('stock') === '1',
+      min: Number(query.get('min')) || 0, max: Number(query.get('max')) || 0
     };
-    const cat = cats.find((c) => c.slug === f.category);
-    setTitle(cat ? cat.name : f.q ? `Search: ${f.q}` : 'Shop');
-    if (!app.querySelector('#shopGrid')) scrollTop();
+    scrollTop();
     $('#searchInput').value = f.q;
-    const total = cats.reduce((a, c) => a + c.count, 0);
-    const qs = (patch) => {
-      const n = { ...f, ...patch };
-      const p = new URLSearchParams();
-      if (n.category) p.set('category', n.category); if (n.q) p.set('q', n.q);
-      if (n.sort !== 'featured') p.set('sort', n.sort); if (n.onSale) p.set('sale', '1'); if (n.inStock) p.set('stock', '1');
-      const s = p.toString(); return `/shop${s ? `?${s}` : ''}`;
-    };
     mount(app, html`
       <div class="page-head"><div class="wrap">
-        <div class="crumbs"><a href="/" data-link>Home</a> / <a href="/shop" data-link>Shop</a>${cat ? html` / ${cat.name}` : ''}</div>
-        <h1>${cat ? cat.name : f.q ? html`Results for “${f.q}”` : 'All tools'}</h1>
-        <p>${cat ? `Browse our ${cat.name.toLowerCase()}. Hover a tool to watch it work, tap it for the full video, and ♡ to save it.` : 'Every tool we carry. Filter by category, deals and availability.'}</p>
+        <div class="crumbs" id="shopCrumbs"></div>
+        <h1 id="shopTitle"></h1>
+        <p id="shopLede"></p>
       </div></div>
       <section class="section-tight"><div class="wrap shop-layout">
-        <aside class="filters" aria-label="Filters">
-          <div class="filter-group"><h4>Category</h4><div class="filter-list">
-            <a class="chip ${!f.category ? 'active' : ''}" href="${qs({ category: '' })}" data-link>All tools <span class="chip-count">${total}</span></a>
-            ${cats.map((c) => html`<a class="chip ${f.category === c.slug ? 'active' : ''}" href="${qs({ category: c.slug })}" data-link>${c.name} <span class="chip-count">${c.count}</span></a>`)}
-          </div></div>
+        <aside class="filters" id="filters" aria-label="Filters">
+          <div class="filters-head"><h3>Filters</h3><button class="drawer-close" type="button" id="filtersClose" aria-label="Close filters">✕</button></div>
+          <div class="filter-group"><h4>Category</h4><div class="filter-list" id="catList"></div></div>
+          <div class="filter-group"><h4>Price</h4>
+            <div class="range" id="priceRange">
+              <input type="range" id="pMin" aria-label="Lowest price" step="1">
+              <input type="range" id="pMax" aria-label="Highest price" step="1">
+            </div>
+            <div class="range-values"><span id="pMinTxt"></span><span id="pMaxTxt"></span></div>
+          </div>
           <div class="filter-group"><h4>Show only</h4><div class="filter-list">
             <label class="toggle"><input type="checkbox" id="fSale" ${f.onSale ? 'checked' : ''}> On sale 🏷</label>
             <label class="toggle"><input type="checkbox" id="fStock" ${f.inStock ? 'checked' : ''}> In stock</label>
           </div></div>
+          <button class="btn btn-primary btn-block filters-done" type="button" id="filtersDone">Show results</button>
         </aside>
         <div>
           <div class="shop-toolbar">
-            <span class="count" id="shopCount">Loading…</span>
+            <button class="btn btn-ghost-dark btn-sm filters-open" type="button" id="filtersOpen" aria-controls="filters">⚙ Filters <span class="chip-count" id="fCount" hidden></span></button>
+            <label class="within"><span class="sr-only">Search in these results</span><input type="search" id="fQ" placeholder="Search in results…" maxlength="80" value="${f.q}"></label>
+            <span class="count" id="shopCount" aria-live="polite">Loading…</span>
             <label><span class="sr-only">Sort by</span><select class="select" id="fSort">
-              ${[['featured', 'Recommended'], ['popular', 'Best selling'], ['discount', 'Biggest discount'], ['price_asc', 'Price: low to high'], ['price_desc', 'Price: high to low'], ['newest', 'Newest'], ['name', 'Name A–Z']]
-                .map(([v, l]) => html`<option value="${v}" ${f.sort === v ? 'selected' : ''}>${l}</option>`)}
+              ${SORT_NAMES.map(([v, l]) => html`<option value="${v}" ${f.sort === v ? 'selected' : ''}>${l}</option>`)}
             </select></label>
+            <div class="density" role="group" aria-label="Card size">
+              <button type="button" data-density="roomy" aria-pressed="true" title="Big cards">▦</button>
+              <button type="button" data-density="compact" aria-pressed="false" title="More per row">▤</button>
+            </div>
           </div>
+          <div class="active-filters" id="activeFilters"></div>
           <div class="grid" id="shopGrid">${Array.from({ length: 6 }, () => html`<div class="skel skel-card"></div>`)}</div>
+          <div class="load-more" id="loadMore" hidden><button class="btn btn-ghost-dark" type="button" id="moreBtn">Show more</button></div>
+          <div id="shopRecent"></div>
         </div>
-      </div></section>`);
-    $('#fSort').addEventListener('change', (e) => go(qs({ sort: e.target.value }), { replace: true }));
-    $('#fSale').addEventListener('change', (e) => go(qs({ onSale: e.target.checked }), { replace: true }));
-    $('#fStock').addEventListener('change', (e) => go(qs({ inStock: e.target.checked }), { replace: true }));
+      </div></section>
+      <div class="drawer-backdrop" id="filtersBackdrop"></div>`);
 
-    const p = new URLSearchParams({ sort: f.sort });
-    if (f.category) p.set('category', f.category); if (f.q) p.set('q', f.q);
-    if (f.onSale) p.set('onSale', '1'); if (f.inStock) p.set('inStock', '1');
-    const { products } = await api(`/products?${p}`);
-    remember(products);
-    $('#shopCount').textContent = `${products.length} tool${products.length === 1 ? '' : 's'}`;
-    mount($('#shopGrid'), products.length ? html`${products.map(productCard)}` : html`<div class="empty"><div class="no-photo">🔍</div><h3>No tools match</h3><p class="muted">Try another category or clear your filters.</p><a class="btn btn-primary" href="/shop" data-link>Clear filters</a></div>`);
-    wire($('#shopGrid'));
+    const all = await catalog();
+    const prices = all.map((p) => p.pricing.price);
+    const lo = Math.floor(Math.min(...prices, 0) / 100) * 100;
+    const hi = Math.ceil(Math.max(...prices, 100) / 100) * 100;
+    const pMin = $('#pMin'); const pMax = $('#pMax');
+    for (const r of [pMin, pMax]) { r.min = String(lo); r.max = String(hi); r.step = String(Math.max(100, Math.round((hi - lo) / 100 / 100) * 100)); }
+    pMin.value = String(f.min || lo); pMax.value = String(f.max || hi);
+    let shown = PAGE;
+
+    const matches = (p, ignore = '') => {
+      if (ignore !== 'category' && f.category && p.category?.slug !== f.category) return false;
+      if (f.onSale && !p.pricing.onSale) return false;
+      if (f.inStock && p.stock.status === 'out') return false;
+      if (f.min && p.pricing.price < f.min) return false;
+      if (f.max && p.pricing.price > f.max) return false;
+      if (f.q) {
+        const hay = `${p.name} ${p.sku} ${p.category?.name || ''} ${p.description} ${p.uses.join(' ')}`.toLowerCase();
+        if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every((t) => hay.includes(t))) return false;
+      }
+      return true;
+    };
+    const syncUrl = () => {
+      const p = new URLSearchParams();
+      if (f.category) p.set('category', f.category); if (f.q) p.set('q', f.q);
+      if (f.sort !== 'featured') p.set('sort', f.sort); if (f.onSale) p.set('sale', '1'); if (f.inStock) p.set('stock', '1');
+      if (f.min) p.set('min', String(f.min)); if (f.max) p.set('max', String(f.max));
+      const s = p.toString();
+      history.replaceState({}, '', `/shop${s ? `?${s}` : ''}`);
+    };
+    const draw = ({ animate = true, keepCount = false } = {}) => {
+      if (!keepCount) shown = PAGE;
+      const cat = cats.find((c) => c.slug === f.category);
+      setTitle(cat ? cat.name : f.q ? `Search: ${f.q}` : 'Shop');
+      mount($('#shopCrumbs'), html`<a href="/" data-link>Home</a> / <a href="/shop" data-link>Shop</a>${cat ? html` / ${cat.name}` : ''}`);
+      $('#shopTitle').textContent = cat ? cat.name : f.q ? `Results for “${f.q}”` : `All ${noun()}`;
+      $('#shopLede').textContent = cat ? `Browse our ${cat.name.toLowerCase()}. Tap ♡ to save anything for later.` : `Everything we carry. Filters update the list instantly.`;
+      // Category counts follow the other filters, so empty choices are obvious.
+      const countIn = (slug) => all.filter((p) => matches(p, 'category') && (!slug || p.category?.slug === slug)).length;
+      mount($('#catList'), html`<button type="button" class="chip ${!f.category ? 'active' : ''}" data-cat="" aria-pressed="${!f.category}">All ${noun()} <span class="chip-count">${countIn('')}</span></button>
+        ${cats.map((c) => { const n = countIn(c.slug); return html`<button type="button" class="chip ${f.category === c.slug ? 'active' : ''} ${n ? '' : 'is-empty'}" data-cat="${c.slug}" aria-pressed="${f.category === c.slug}">${c.name} <span class="chip-count">${n}</span></button>`; })}`);
+      $('#pMinTxt').textContent = money(Number(pMin.value)); $('#pMaxTxt').textContent = money(Number(pMax.value));
+      $('#priceRange').style.setProperty('--a', `${((Number(pMin.value) - lo) / (hi - lo || 1)) * 100}%`);
+      $('#priceRange').style.setProperty('--b', `${((Number(pMax.value) - lo) / (hi - lo || 1)) * 100}%`);
+
+      const list = all.filter((p) => matches(p)).sort(SORTS[f.sort]);
+      list.sort((a, b) => (a.stock.status === 'out') - (b.stock.status === 'out'));
+      const pills = [
+        cat && ['category', `Category: ${cat.name}`],
+        f.q && ['q', `“${f.q}”`],
+        f.onSale && ['onSale', 'On sale'],
+        f.inStock && ['inStock', 'In stock'],
+        (f.min || f.max) && ['price', `${money(f.min || lo)} – ${money(f.max || hi)}`]
+      ].filter(Boolean);
+      mount($('#activeFilters'), pills.length ? html`${pills.map(([k, label]) => html`<button type="button" class="pill-x" data-clear="${k}" aria-label="Remove filter ${label}">${label} <span aria-hidden="true">✕</span></button>`)}<button type="button" class="link-btn" data-clear="all">Clear all</button>` : html``);
+      $('#fCount').hidden = !pills.length; $('#fCount').textContent = String(pills.length);
+      $('#shopCount').textContent = `${list.length} ${list.length === 1 ? 'item' : 'items'}`;
+      const update = () => {
+        mount($('#shopGrid'), list.length ? html`${list.slice(0, shown).map(productCard)}`
+          : html`<div class="empty"><div class="no-photo">🔍</div><h3>Nothing matches</h3><p class="muted">Try another category, a wider price, or clear the filters.</p><button class="btn btn-primary" type="button" data-clear="all">Clear filters</button></div>`);
+        $('#loadMore').hidden = list.length <= shown;
+        if (list.length > shown) $('#moreBtn').textContent = `Show more (${list.length - shown} left)`;
+        wire($('#shopGrid'));
+      };
+      if (animate) morph(update); else update();
+      syncUrl();
+    };
+
+    // Filters change the list in place: no page reload, no jump to the top.
+    $('#catList').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { f.category = b.dataset.cat; draw(); } });
+    $('#fSale').addEventListener('change', (e) => { f.onSale = e.target.checked; draw(); });
+    $('#fStock').addEventListener('change', (e) => { f.inStock = e.target.checked; draw(); });
+    $('#fSort').addEventListener('change', (e) => { f.sort = e.target.value; draw(); });
+    let qTimer = null;
+    $('#fQ').addEventListener('input', (e) => { clearTimeout(qTimer); qTimer = setTimeout(() => { f.q = e.target.value.trim(); $('#searchInput').value = f.q; draw({ animate: false }); }, 180); });
+    let rTimer = null;
+    const onRange = (e) => {
+      let a = Number(pMin.value); let b = Number(pMax.value);
+      if (a > b) { if (e.target === pMin) { a = b; pMin.value = String(a); } else { b = a; pMax.value = String(b); } }
+      f.min = a > lo ? a : 0; f.max = b < hi ? b : 0;
+      clearTimeout(rTimer); rTimer = setTimeout(() => draw({ animate: false }), 120);
+      $('#pMinTxt').textContent = money(a); $('#pMaxTxt').textContent = money(b);
+    };
+    pMin.addEventListener('input', onRange); pMax.addEventListener('input', onRange);
+    app.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-clear]'); if (!c) return;
+      const k = c.dataset.clear;
+      if (k === 'all' || k === 'category') f.category = '';
+      if (k === 'all' || k === 'q') { f.q = ''; $('#fQ').value = ''; $('#searchInput').value = ''; }
+      if (k === 'all' || k === 'onSale') { f.onSale = false; $('#fSale').checked = false; }
+      if (k === 'all' || k === 'inStock') { f.inStock = false; $('#fStock').checked = false; }
+      if (k === 'all' || k === 'price') { f.min = 0; f.max = 0; pMin.value = String(lo); pMax.value = String(hi); }
+      draw();
+    });
+    // Card size, remembered on this device.
+    const setDensity = (d) => {
+      $('#shopGrid').classList.toggle('compact', d === 'compact');
+      $$('[data-density]', app).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.density === d)));
+      NPI.store.set('npi_density', d);
+    };
+    $$('[data-density]', app).forEach((b) => b.addEventListener('click', () => setDensity(b.dataset.density)));
+    setDensity(NPI.store.get('npi_density', 'roomy'));
+    // More cards: button, or by itself when the end of the list comes into view.
+    const more = () => { shown += PAGE; draw({ animate: false, keepCount: true }); };
+    $('#moreBtn').addEventListener('click', more);
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => { if (entries.some((x) => x.isIntersecting) && !$('#loadMore').hidden) more(); }, { rootMargin: '400px' });
+      io.observe($('#loadMore'));
+      state.cleanup.push(() => io.disconnect());
+    }
+    // Filters as a sheet on phones.
+    const sheet = (open) => {
+      $('#filters').classList.toggle('open', open); $('#filtersBackdrop').classList.toggle('open', open);
+      $('#filtersOpen').setAttribute('aria-expanded', String(open));
+      document.body.classList.toggle('no-scroll', open);
+      if (open) $('#filtersClose').focus(); else $('#filtersOpen').focus();
+    };
+    $('#filtersOpen').addEventListener('click', () => sheet(true));
+    for (const id of ['#filtersClose', '#filtersDone', '#filtersBackdrop']) $(id).addEventListener('click', () => sheet(false));
+    const esc = (e) => { if (e.key === 'Escape' && $('#filters')?.classList.contains('open')) sheet(false); };
+    document.addEventListener('keydown', esc);
+    state.cleanup.push(() => { document.removeEventListener('keydown', esc); document.body.classList.remove('no-scroll'); });
+
+    draw({ animate: false });
+    // Recently viewed, to get back quickly.
+    const recent = state.recent.map((id) => all.find((p) => p.id === id)).filter(Boolean).slice(0, 4);
+    if (recent.length) {
+      mount($('#shopRecent'), html`<div class="section-head recent-head"><div><div class="eyebrow">Recently viewed</div><h2>Pick up where you left off</h2></div></div><div class="grid">${recent.map(productCard)}</div>`);
+      wire($('#shopRecent'));
+    }
   });
 
   /* ---------------- DEALS ---------------- */
@@ -941,7 +1119,8 @@
 
   /* ---------------- PRODUCT ---------------- */
   route(/^\/product\/([a-z0-9-]+)$/, async (app, [slug]) => {
-    const { product: p, reviews, related, canReview } = await api(`/products/${encodeURIComponent(slug)}`);
+    const { product: p, reviews, related, canReview } = await productData(slug);
+    prefetched.delete(slug);
     remember([p, ...related]);
     setTitle(p.name); scrollTop();
     state.recent = [p.id, ...state.recent.filter((x) => x !== p.id)].slice(0, 12);
@@ -976,11 +1155,11 @@
               ${p.sim !== 'none' ? html`<a href="#try" class="link-btn">▶ Try it in 3 seconds</a>` : ''}
             </div>
             <div class="pdp-price-box ${pr.onSale ? 'on-sale' : ''} ${pr.theme === 'jumma' ? 'theme-jumma' : ''}">
-              ${priceHTML(pr, true)}
+              <div id="pdpPrice">${priceHTML(pr, true)}</div>
               ${pr.endsInSec ? html`<div class="deal-ends">⏱ ${pr.label} price ends in <span data-countdown="${pr.endsInSec}" data-done="now"></span></div>` : ''}
               ${!pr.onSale && pr.upcoming ? html`<div class="upcoming">🌙 ${pr.upcoming.name} price <b>${money(pr.upcoming.price)}</b> starts in <span data-countdown="${pr.upcoming.startsInSec}" data-done="now!"></span></div>` : ''}
             </div>
-            <div class="stock-meter ${p.stock.status}">${stockHTML(p.stock)}<div class="bar"><span data-w="${stockPct}"></span></div></div>
+            <div class="stock-meter ${p.stock.status}" id="pdpStock" aria-live="polite">${stockHTML(p.stock)}<div class="bar"><span data-w="${stockPct}"></span></div></div>
             ${p.bulk ? html`<div class="bulk-hint">📦 <b>Bulk deal:</b> buy <b>${p.bulk.minQty} or more</b> and save an extra <b>${p.bulk.percent}%</b>, applied automatically.</div>` : ''}
             ${p.stock.status !== 'out' ? html`<div class="buy-row" id="buyRow">
               <div class="qty"><button type="button" id="qDec" aria-label="Decrease">−</button><input id="qInput" type="number" min="1" max="${max}" value="1" aria-label="Quantity"><button type="button" id="qInc" aria-label="Increase">+</button></div>
@@ -1028,6 +1207,36 @@
       NPI_DEMO.create($('#pdpVideo'), p, { mode: 'inline', onBuy: (btn) => addToCart(p, 1, btn) }).then((pl) => { pdpPlayer = pl; });
       state.cleanup.push(() => pdpPlayer?.destroy());
     }
+    // The photo that flew in from the card keeps its name until the move ends.
+    const hero = $('#pdpView .reel-img.is-on');
+    if (hero && document.startViewTransition) { hero.style.viewTransitionName = 'product-hero'; hero.setAttribute('data-vt', ''); }
+    setTimeout(() => { if (hero && !document.querySelector('.card [data-vt]')) { hero.style.viewTransitionName = ''; hero.removeAttribute('data-vt'); } }, 1200);
+
+    // Live stock and price: checked every minute while the page is open, so
+    // customers see what the shop really has (stock follows RetailOS).
+    const live = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const { product: n } = await api(`/products/${encodeURIComponent(slug)}`);
+        const stockChanged = n.stock.status !== p.stock.status || n.stock.left !== p.stock.left;
+        const priceChanged = n.pricing.price !== p.pricing.price;
+        if (stockChanged) {
+          const pct = n.stock.status === 'low' ? Math.max(8, (n.stock.left / 10) * 100) : n.stock.status === 'out' ? 0 : 85;
+          const box = $('#pdpStock');
+          box.className = `stock-meter ${n.stock.status} just-updated`;
+          mount(box, html`${stockHTML(n.stock)}<div class="bar"><span data-w="${pct}"></span></div>`);
+          p.stock = n.stock;
+        }
+        if (priceChanged) {
+          const box = $('#pdpPrice');
+          mount(box, priceHTML(n.pricing, true));
+          box.classList.add('just-updated');
+          p.pricing = n.pricing;
+        }
+      } catch { /* offline: try again next minute */ }
+    }, 60_000);
+    state.cleanup.push(() => clearInterval(live));
+
     // gallery: clip player, thumbnails, magnifier lens for close-ups
     const stg = $('#pdpStage');
     const viewReel = () => $('#pdpView .reel');
@@ -1064,7 +1273,15 @@
       stg.classList.add('lens-on');
     });
     stg.addEventListener('mouseleave', () => stg.classList.remove('lens-on'));
-    void showing;
+    // Swipe left / right through the photos on phones.
+    let touchX = null;
+    stg.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
+    stg.addEventListener('touchend', (e) => {
+      if (touchX === null || media.length < 2) return;
+      const dx = e.changedTouches[0].clientX - touchX; touchX = null;
+      if (Math.abs(dx) < 40) return;
+      showMedia((showing + (dx < 0 ? 1 : -1) + media.length) % media.length);
+    }, { passive: true });
     // tabs
     const showTab = (name) => {
       $$('.tab-btn', app).forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
@@ -1602,6 +1819,17 @@
     const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
     return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#15171A' : '#FFFFFF';
   }
+  /** The brand colour lightened until it reads on the dark header (WCAG 4.5:1). */
+  function brandOnDark(hex) {
+    const lum = (c) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const L = (r, g, b) => 0.2126 * lum(r) + 0.7152 * lum(g) + 0.0722 * lum(b);
+    const dark = L(0x15, 0x17, 0x1a);
+    let [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    for (let k = 0; k < 20 && (L(r, g, b) + 0.05) / (dark + 0.05) < 4.5; k++) {
+      r += (255 - r) * 0.15; g += (255 - g) * 0.15; b += (255 - b) * 0.15;
+    }
+    return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
+  }
   const featureOn = (name) => state.store?.settings[`feature_${name}`] !== '0';
 
   function applyStoreChrome() {
@@ -1612,6 +1840,7 @@
       root.setProperty('--yellow', S.brand_color);
       root.setProperty('--yellow-dim', S.brand_color);
       root.setProperty('--on-brand', textOn(S.brand_color));
+      root.setProperty('--brand-on-dark', brandOnDark(S.brand_color));
     }
     if (S.logo_url) { $('#brandLogo').src = S.logo_url; }
     $('#brandLogo').alt = `${S.store_name} logo`;
@@ -1650,6 +1879,10 @@
     const n = $('#mainNav'); n.classList.toggle('open');
     $('#menuToggle').setAttribute('aria-expanded', String(n.classList.contains('open')));
   });
+  $('#toTop').addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: NPI.prefersReducedMotion() ? 'auto' : 'smooth' });
+    $('#app').focus({ preventScroll: true });
+  });
   let ticking = false;
   window.addEventListener('scroll', () => {
     if (ticking) return; ticking = true;
@@ -1657,6 +1890,7 @@
       const h = document.documentElement;
       $('#scrollProgress').style.width = `${(h.scrollTop / Math.max(1, h.scrollHeight - h.clientHeight)) * 100}%`;
       $('#siteHeader').classList.toggle('scrolled', h.scrollTop > 10);
+      $('#toTop').classList.toggle('show', h.scrollTop > 900);
       ticking = false;
     });
   }, { passive: true });
