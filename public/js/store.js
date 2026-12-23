@@ -893,7 +893,7 @@
       $('#pMinTxt').textContent = money(a); $('#pMaxTxt').textContent = money(b);
     };
     pMin.addEventListener('input', onRange); pMax.addEventListener('input', onRange);
-    app.addEventListener('click', (e) => {
+    const onClear = (e) => {
       const c = e.target.closest('[data-clear]'); if (!c) return;
       const k = c.dataset.clear;
       if (k === 'all' || k === 'category') f.category = '';
@@ -902,7 +902,9 @@
       if (k === 'all' || k === 'inStock') { f.inStock = false; $('#fStock').checked = false; }
       if (k === 'all' || k === 'price') { f.min = 0; f.max = 0; pMin.value = String(lo); pMax.value = String(hi); }
       draw();
-    });
+    };
+    app.addEventListener('click', onClear);
+    state.cleanup.push(() => app.removeEventListener('click', onClear));
     // Card size, remembered on this device.
     const setDensity = (d) => {
       $('#shopGrid').classList.toggle('compact', d === 'compact');
@@ -1079,11 +1081,13 @@
       $('#kitAdd')?.addEventListener('click', (e) => { kit.forEach((p) => addToCart(p, 1, e.currentTarget)); });
       wire(app);
     };
-    app.addEventListener('click', (e) => {
+    const onJob = (e) => {
       const b = e.target.closest('[data-job]'); if (!b) return;
       job = JOBS.find((j) => j.key === b.dataset.job); step = 0; answers = [];
       history.replaceState({}, '', `/finder?job=${job.key}`); draw(); scrollTop();
-    });
+    };
+    app.addEventListener('click', onJob);
+    state.cleanup.push(() => app.removeEventListener('click', onJob));
     draw();
     state.cleanup.push(() => destroySim?.());
   });
@@ -1119,6 +1123,72 @@
     show(current);
     state.cleanup.push(() => destroy?.());
   });
+
+  /* Full-screen photo viewer: zoom (wheel, pinch, double tap, + −), drag to
+     look around, swipe or arrow keys for the next photo. */
+  function openLightbox(images, start = 0, alt = '') {
+    if (!images.length) return;
+    const dlg = document.createElement('dialog');
+    dlg.className = 'lightbox';
+    dlg.setAttribute('aria-label', `${alt} photos`);
+    mount(dlg, html`<div class="lb-top"><span class="lb-count" aria-live="polite"></span><span class="lb-help muted">Pinch, scroll or double-tap to zoom · drag to look around</span>
+        <button type="button" class="lb-btn" data-lb="out" aria-label="Zoom out">−</button><button type="button" class="lb-btn" data-lb="in" aria-label="Zoom in">+</button><button type="button" class="lb-btn" data-lb="close" aria-label="Close">✕</button></div>
+      <div class="lb-stage"><img class="lb-img" alt="${alt}" draggable="false"></div>
+      ${images.length > 1 ? html`<button type="button" class="lb-nav prev" data-lb="prev" aria-label="Previous photo">‹</button><button type="button" class="lb-nav next" data-lb="next" aria-label="Next photo">›</button>
+        <div class="lb-thumbs">${images.map((u, i) => html`<button type="button" data-lb-i="${i}" aria-label="Photo ${i + 1}"><img src="${u}" alt=""></button>`)}</div>` : ''}`);
+    document.body.append(dlg);
+    const img = $('.lb-img', dlg); const stage = $('.lb-stage', dlg);
+    let i = start; let z = 1; let x = 0; let y = 0;
+    const apply = () => {
+      const max = (z - 1) * 0.5;
+      x = Math.max(-max * stage.clientWidth, Math.min(max * stage.clientWidth, x));
+      y = Math.max(-max * stage.clientHeight, Math.min(max * stage.clientHeight, y));
+      img.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+      stage.classList.toggle('zoomed', z > 1);
+    };
+    const zoom = (to) => { z = Math.max(1, Math.min(4, to)); if (z === 1) { x = 0; y = 0; } apply(); };
+    const show = (n) => {
+      i = (n + images.length) % images.length; z = 1; x = 0; y = 0;
+      img.src = images[i]; apply();
+      $('.lb-count', dlg).textContent = `${i + 1} / ${images.length}`;
+      $$('[data-lb-i]', dlg).forEach((b) => b.classList.toggle('on', Number(b.dataset.lbI) === i));
+    };
+    dlg.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-lb],[data-lb-i]');
+      if (!b) { if (e.target === dlg) dlg.close(); return; }
+      if (b.dataset.lbI) show(Number(b.dataset.lbI));
+      else ({ close: () => dlg.close(), in: () => zoom(z + 0.75), out: () => zoom(z - 0.75), prev: () => show(i - 1), next: () => show(i + 1) })[b.dataset.lb]();
+    });
+    dlg.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight') show(i + 1); else if (e.key === 'ArrowLeft') show(i - 1);
+      else if (e.key === '+' || e.key === '=') zoom(z + 0.75); else if (e.key === '-') zoom(z - 0.75);
+    });
+    stage.addEventListener('wheel', (e) => { e.preventDefault(); zoom(z * (e.deltaY < 0 ? 1.15 : 0.87)); }, { passive: false });
+    stage.addEventListener('dblclick', () => zoom(z > 1 ? 1 : 2.5));
+    // Pointers: one finger drags (or swipes when not zoomed), two fingers pinch.
+    const pts = new Map(); let pinch0 = 0; let z0 = 1; let last = null; let swipeX = null; let lastTap = 0;
+    stage.addEventListener('pointerdown', (e) => {
+      stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, e);
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); z0 = z; }
+      last = e; swipeX = e.clientX;
+      if (e.pointerType === 'touch') { if (Date.now() - lastTap < 300) zoom(z > 1 ? 1 : 2.5); lastTap = Date.now(); }
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e);
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; zoom(z0 * (Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / (pinch0 || 1))); return; }
+      if (z > 1 && last) { x += e.clientX - last.clientX; y += e.clientY - last.clientY; apply(); }
+      last = e;
+    });
+    const up = (e) => {
+      pts.delete(e.pointerId);
+      if (z === 1 && swipeX !== null && pts.size === 0 && Math.abs(e.clientX - swipeX) > 50 && images.length > 1) show(i + (e.clientX < swipeX ? 1 : -1));
+      swipeX = null; last = null;
+    };
+    stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+    dlg.addEventListener('close', () => dlg.remove());
+    state.cleanup.push(() => { if (dlg.open) dlg.close(); });
+    show(start); dlg.showModal();
+  }
 
   /* ---------------- PRODUCT ---------------- */
   const waNumber = () => (state.store?.settings.contact_whatsapp || '').replace(/[^0-9]/g, '').replace(/^0/, '92');
@@ -1296,6 +1366,12 @@
       stg.classList.add('lens-on');
     });
     stg.addEventListener('mouseleave', () => stg.classList.remove('lens-on'));
+    // Click or tap the photo for the full-screen viewer.
+    stg.addEventListener('click', (e) => {
+      if (e.target.closest('button, video') || viewReel()?._playing || !p.images.length) return;
+      openLightbox(p.images, Math.min(showing, p.images.length - 1), p.name);
+    });
+    if (p.images.length) { stg.classList.add('can-open'); stg.title = 'Open full screen'; }
     // Swipe left / right through the photos on phones.
     let touchX = null;
     stg.addEventListener('touchstart', (e) => { touchX = e.touches[0].clientX; }, { passive: true });
@@ -1423,23 +1499,82 @@
   /* ---------------- CART PAGE ---------------- */
   route(/^\/cart$/, async (app) => {
     setTitle('Your cart'); scrollTop();
+    const emptyHTML = () => html`<section class="section"><div class="wrap"><div class="empty"><div class="no-photo">🛒</div><h3>Your cart is empty</h3>
+      <p class="muted">${state.wish.length ? `You have ${state.wish.length} saved item${state.wish.length === 1 ? '' : 's'}.` : "Let's find you something good."}</p>
+      <div class="row-center">${state.wish.length ? html`<a class="btn btn-dark" href="/account/wishlist" data-link>♥ See saved items</a>` : ''}<a class="btn btn-primary" href="/shop" data-link>Start shopping</a></div></div></div></section>`;
+    if (!state.cart.length) { mount(app, emptyHTML()); return; }
+    mount(app, html`<div class="page-head"><div class="wrap"><div class="eyebrow">Step 1 of 3</div><h1>Your cart <span class="cart-n" id="cartN"></span></h1></div></div>
+      <section class="section-tight"><div class="wrap checkout-layout">
+        <div>
+          <div class="form-card">
+            <div id="cartShip"></div>
+            <div id="cartLines" aria-live="polite"></div>
+            <div class="cart-tools"><button type="button" class="link-btn" id="clearCart">Empty the cart</button><a class="link-btn" href="/shop" data-link>＋ Add more items</a></div>
+          </div>
+          <div id="cartSuggest"></div>
+        </div>
+        <aside class="summary-card" id="cartSummary"></aside>
+      </div></section>
+      <div class="cart-bar" id="cartBar"><span><span class="muted small">Total</span><b class="mono" id="cartBarTotal"></b></span><a class="btn btn-primary" href="/checkout" data-link>Checkout →</a></div>`);
+    document.body.classList.add('has-cart-bar');
+    state.cleanup.push(() => document.body.classList.remove('has-cart-bar'));
+
     const draw = async () => {
-      if (!state.cart.length) {
-        mount(app, html`<section class="section"><div class="wrap"><div class="empty"><div class="no-photo">🛒</div><h3>Your cart is empty</h3><p class="muted">Let's find you something good.</p><a class="btn btn-primary" href="/shop" data-link>Start shopping</a></div></div></section>`);
-        return;
-      }
+      if (!state.cart.length) { mount(app, emptyHTML()); document.body.classList.remove('has-cart-bar'); updateCartCount(); return; }
+      $('#cartSummary')?.classList.add('updating');
       const q = await getQuote();
-      mount(app, html`<div class="page-head"><div class="wrap"><div class="eyebrow">Step 1 of 3</div><h1>Your cart</h1></div></div>
-        <section class="section-tight"><div class="wrap checkout-layout">
-          <div class="form-card">${freeShipHTML(q)}<div id="cartLines">${linesHTML(q)}</div></div>
-          <aside class="summary-card"><h3>Order summary</h3>${summaryHTML(q)}
-            <a class="btn btn-primary btn-lg btn-block" href="/checkout" data-link>Checkout securely →</a>
-            <a class="btn btn-ghost-dark btn-block btn-sm" href="/shop" data-link>Continue shopping</a>
-            <div class="secure-note">🔒 Prices are confirmed by our server at checkout</div></aside>
-        </div></section>`);
-      wireCartLines($('#cartLines'), draw);
+      const count = state.cart.reduce((n, it) => n + it.qty, 0);
+      $('#cartN').textContent = `(${count})`;
+      mount($('#cartShip'), freeShipHTML(q));
+      mount($('#cartLines'), html`${linesHTML(q)}`);
+      // "Save for later" beside each Remove.
+      $$('#cartLines .line-right').forEach((box) => {
+        const id = box.closest('[data-line]').dataset.line;
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'line-later'; b.dataset.later = id; b.textContent = '♡ Save for later';
+        box.append(b);
+      });
+      mount($('#cartSummary'), html`<h3>Order summary</h3>${summaryHTML(q)}
+        ${q.savings > 0 ? html`<div class="saving-note">🎉 You save ${money(q.savings)} on this order</div>` : ''}
+        <a class="btn btn-primary btn-lg btn-block" href="/checkout" data-link>Checkout securely →</a>
+        <div class="pay-icons" aria-label="Ways to pay"><span>💵 Cash on delivery</span><span>🏦 Bank transfer</span></div>
+        <div class="secure-note">🔒 Prices are confirmed by our server at checkout</div>`);
+      $('#cartBarTotal').textContent = money(q.total);
+      $('#cartSummary').classList.remove('updating');
+      wire($('#cartLines'));
+      updateCartCount();
     };
+    wireCartLines($('#cartLines'), draw);
+    $('#cartLines').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-later]'); if (!b) return;
+      const id = Number(b.dataset.later);
+      const removed = state.cart.find((i) => i.productId === id);
+      state.cart = state.cart.filter((i) => i.productId !== id); saveCart();
+      const wasSaved = state.wish.includes(id);
+      if (!wasSaved) { state.wish.push(id); saveWish(); }
+      toast('Saved for later ♥', { action: 'Undo', onAction: () => { state.cart.push(removed); saveCart(); if (!wasSaved) { state.wish = state.wish.filter((w) => w !== id); saveWish(); } draw(); } });
+      draw();
+    });
+    $('#clearCart').addEventListener('click', () => {
+      const before = state.cart.map((i) => ({ ...i }));
+      state.cart = []; saveCart(); draw();
+      toast('Cart emptied', { action: 'Undo', ms: 6000, onAction: () => { state.cart = before; saveCart(); go('/cart', { replace: true }); } });
+    });
     await draw();
+
+    // "You may also need": other items from the same shelves.
+    try {
+      const all = await catalog();
+      const inCart = new Set(state.cart.map((i) => i.productId));
+      const cats = new Set(all.filter((p) => inCart.has(p.id)).map((p) => p.category?.id));
+      const ideas = all.filter((p) => !inCart.has(p.id) && cats.has(p.category?.id) && p.stock.status !== 'out')
+        .sort((x, y) => y.sold - x.sold).slice(0, 4);
+      if (ideas.length && $('#cartSuggest')) {
+        mount($('#cartSuggest'), html`<div class="section-head suggest-head"><div><div class="eyebrow">Often added</div><h2>You may also need</h2></div></div><div class="grid compact">${ideas.map(productCard)}</div>`);
+        wire($('#cartSuggest'));
+        $('#cartSuggest').addEventListener('click', (e) => { if (e.target.closest('[data-add]')) setTimeout(draw, 50); });
+      }
+    } catch { /* suggestions are optional */ }
   });
 
   /* ---------------- CHECKOUT ---------------- */
@@ -1734,11 +1869,12 @@
   function accountShell(app, active, content) {
     mount(app, html`<div class="page-head"><div class="wrap"><div class="eyebrow">My account</div><h1>Hi, ${state.user.name.split(' ')[0]}</h1></div></div>
       <section class="section-tight"><div class="wrap account-layout">
-        <nav class="account-nav">
+        <nav class="account-nav" aria-label="My account">
+          <a href="/account" data-link class="${active === 'home' ? 'active' : ''}">🏠 Overview</a>
           <a href="/account/orders" data-link class="${active === 'orders' ? 'active' : ''}">📦 My orders</a>
           <a href="/account/shop" data-link class="${active === 'shop' ? 'active' : ''}">🧾 Shop account &amp; bills</a>
           <a href="/account/wishlist" data-link class="${active === 'wishlist' ? 'active' : ''}">♥ Wishlist</a>
-          <a href="/account" data-link class="${active === 'profile' ? 'active' : ''}">👤 Profile &amp; password</a>
+          <a href="/account/profile" data-link class="${active === 'profile' ? 'active' : ''}">👤 Profile &amp; password</a>
           ${state.user.role === 'owner' ? html`<a href="/admin">⚙ Owner dashboard</a>` : ''}
           <button type="button" id="logoutBtn">↪ Log out</button>
         </nav>
@@ -1751,9 +1887,56 @@
     state.user = null; NPI.setCsrf(null); updateHeader(); toast('Logged out. See you soon!'); go('/');
   }
 
+  const ORDER_STEP = { pending: 1, confirmed: 2, shipped: 3, delivered: 4, cancelled: 0 };
+  const orderAgain = async (o) => {
+    const all = await catalog();
+    let added = 0; let missing = 0;
+    for (const it of o.items) {
+      const p = all.find((x) => x.id === it.productId);
+      if (!p || p.stock.status === 'out') { missing++; continue; }
+      const line = state.cart.find((i) => i.productId === p.id);
+      if (line) line.qty = Math.min(999, line.qty + it.qty); else state.cart.push({ productId: p.id, qty: it.qty });
+      added++;
+    }
+    saveCart(); updateCartCount(true);
+    if (!added) { toast('These items are not available right now.', { type: 'warn' }); return; }
+    toast(`Added ${added} item${added === 1 ? '' : 's'} to your cart${missing ? ` (${missing} not available)` : ''}`, { action: 'View cart', onAction: () => go('/cart') });
+  };
+
   route(/^\/account$/, async (app) => {
     if (!state.user) { go('/login?next=/account', { replace: true }); return; }
     setTitle('My account'); scrollTop();
+    const u = state.user;
+    accountShell(app, 'home', html`<div class="acc-cards" id="accCards">${Array.from({ length: 3 }, () => html`<div class="skel acc-skel"></div>`)}</div>
+      <div id="accLatest"></div>`);
+    const [{ orders }, shop] = await Promise.all([api('/orders'), api('/shop-account').catch(() => null)]);
+    const active = orders.filter((o) => ['pending', 'confirmed', 'shipped'].includes(o.status));
+    const spent = orders.filter((o) => o.status !== 'cancelled').reduce((a, o) => a + o.total, 0);
+    const bal = shop?.linked ? shop.statement.balance : null;
+    mount($('#accCards'), html`
+      <a class="acc-card" href="/account/orders" data-link><span class="acc-icon">📦</span><b>${active.length ? `${active.length} on the way` : `${orders.length} order${orders.length === 1 ? '' : 's'}`}</b><span class="muted">${orders.length ? `${money(spent)} spent in total` : 'Nothing ordered yet'}</span></a>
+      <a class="acc-card" href="/account/wishlist" data-link><span class="acc-icon">♥</span><b>${state.wish.length} saved</b><span class="muted">${state.wish.length ? 'Ready when you are' : 'Tap ♡ on anything to save it'}</span></a>
+      ${shop?.available ? html`<a class="acc-card ${bal > 0 ? 'owes' : ''}" href="/account/shop" data-link><span class="acc-icon">🧾</span>
+        <b>${bal === null ? 'Connect shop account' : bal > 0 ? `You owe ${money(bal)}` : bal < 0 ? `Advance ${money(-bal)}` : 'All clear ✓'}</b>
+        <span class="muted">${bal === null ? 'See your bills and payments' : 'Bills, payments and installments'}</span></a>`
+      : html`<a class="acc-card" href="/account/profile" data-link><span class="acc-icon">👤</span><b>${u.name}</b><span class="muted">${u.phone || u.email}</span></a>`}`);
+    const latest = active[0] || orders[0];
+    if (latest) {
+      const st = ORDER_STEP[latest.status];
+      mount($('#accLatest'), html`<h3 class="acc-h">${active.length ? 'Your latest order' : 'Last order'}</h3>
+        <div class="order-card"><div class="order-top"><a class="order-code" href="/order/${latest.code}" data-link>${latest.code}</a><span class="status status-${latest.status}">${latest.status}</span></div>
+          ${latest.status !== 'cancelled' ? html`<div class="mini-track" role="img" aria-label="Step ${st} of 4">${[1, 2, 3, 4].map((n) => html`<span class="${n <= st ? 'on' : ''}"></span>`)}</div>` : ''}
+          <div class="muted">${NPI.date(latest.createdAt)} · ${money(latest.total)} · ${latest.items.map((i) => i.name).join(', ').slice(0, 100)}</div>
+          <div class="row-actions"><a class="btn btn-ghost-dark btn-sm" href="/order/${latest.code}" data-link>Details</a><button class="btn btn-primary btn-sm" type="button" id="againLatest">↻ Order again</button></div></div>`);
+      $('#againLatest').addEventListener('click', () => orderAgain(latest));
+    } else {
+      mount($('#accLatest'), html`<div class="empty"><div class="no-photo">🛍</div><h3>Welcome!</h3><p class="muted">Your orders will show here.</p><a class="btn btn-primary" href="/shop" data-link>Start shopping</a></div>`);
+    }
+  });
+
+  route(/^\/account\/profile$/, async (app) => {
+    if (!state.user) { go('/login?next=/account/profile', { replace: true }); return; }
+    setTitle('Profile'); scrollTop();
     const u = state.user;
     accountShell(app, 'profile', html`
       <form class="form-card" id="profForm" novalidate><h3>Profile</h3><br>
@@ -1783,11 +1966,41 @@
     if (!state.user) { go('/login?next=/account/orders', { replace: true }); return; }
     setTitle('My orders'); scrollTop();
     const { orders } = await api('/orders');
-    accountShell(app, 'orders', orders.length ? html`${orders.map((o) => html`<a class="order-card" href="/order/${o.code}" data-link>
-        <div class="order-top"><span class="order-code">${o.code}</span><span class="status status-${o.status}">${o.status}</span></div>
-        <div class="muted">${NPI.date(o.createdAt)} · ${o.items.reduce((a, i) => a + i.qty, 0)} item(s) · <b>${money(o.total)}</b></div>
-        <div class="muted">${o.items.map((i) => i.name).join(', ').slice(0, 120)}</div></a>`)}`
-      : html`<div class="empty"><div class="no-photo">📦</div><h3>No orders yet</h3><p class="muted">Your orders will appear here.</p><a class="btn btn-primary" href="/shop" data-link>Start shopping</a></div>`);
+    if (!orders.length) {
+      accountShell(app, 'orders', html`<div class="empty"><div class="no-photo">📦</div><h3>No orders yet</h3><p class="muted">Your orders will appear here.</p><a class="btn btn-primary" href="/shop" data-link>Start shopping</a></div>`);
+      return;
+    }
+    const VIEWS = [['all', 'All'], ['active', 'On the way'], ['delivered', 'Delivered'], ['cancelled', 'Cancelled']];
+    const inView = (o, v) => v === 'all' || (v === 'active' ? ['pending', 'confirmed', 'shipped'].includes(o.status) : o.status === v);
+    accountShell(app, 'orders', html`<div class="orders-tools">
+        <div class="seg" role="tablist" aria-label="Show orders">${VIEWS.map(([v, l], i) => html`<button type="button" role="tab" data-view="${v}" aria-selected="${i === 0}">${l} <span class="chip-count">${orders.filter((o) => inView(o, v)).length}</span></button>`)}</div>
+        <label><span class="sr-only">Search orders</span><input type="search" id="ordQ" placeholder="Search order number or item…" maxlength="60"></label></div>
+      <div id="ordList" aria-live="polite"></div>`);
+    let view = 'all';
+    const draw = () => {
+      const q = $('#ordQ').value.trim().toLowerCase();
+      const list = orders.filter((o) => inView(o, view) && (!q || `${o.code} ${o.items.map((i) => i.name).join(' ')}`.toLowerCase().includes(q)));
+      mount($('#ordList'), list.length ? html`${list.map((o) => {
+        const st = ORDER_STEP[o.status];
+        return html`<div class="order-card">
+          <div class="order-top"><a class="order-code" href="/order/${o.code}" data-link>${o.code}</a><span class="status status-${o.status}">${o.status}</span></div>
+          ${o.status !== 'cancelled' ? html`<div class="mini-track" role="img" aria-label="Step ${st} of 4: ${o.status}">${[1, 2, 3, 4].map((n) => html`<span class="${n <= st ? 'on' : ''}"></span>`)}</div>` : ''}
+          <div class="order-thumbs">${o.items.slice(0, 5).map((it) => html`<span class="ot">${photo(it.image)}</span>`)}${o.items.length > 5 ? html`<span class="ot more">+${o.items.length - 5}</span>` : ''}</div>
+          <div class="muted">${NPI.date(o.createdAt)} · ${o.items.reduce((a, i) => a + i.qty, 0)} item(s) · <b>${money(o.total)}</b></div>
+          <div class="row-actions"><a class="btn btn-ghost-dark btn-sm" href="/order/${o.code}" data-link>Details</a><button class="btn btn-primary btn-sm" type="button" data-again="${o.code}">↻ Order again</button></div>
+        </div>`;
+      })}` : html`<p class="muted">No orders here.</p>`);
+    };
+    const onOrders = (e) => {
+      const t = e.target.closest('[data-view]');
+      if (t) { view = t.dataset.view; $$('[data-view]', app).forEach((b) => b.setAttribute('aria-selected', String(b === t))); draw(); return; }
+      const again = e.target.closest('[data-again]');
+      if (again) orderAgain(orders.find((o) => o.code === again.dataset.again));
+    };
+    app.addEventListener('click', onOrders);
+    state.cleanup.push(() => app.removeEventListener('click', onOrders));
+    $('#ordQ').addEventListener('input', draw);
+    draw();
   });
 
   /* ---------------- SHOP ACCOUNT (RetailOS: balance, bills, payments) ---------------- */
@@ -1891,13 +2104,50 @@
 
   route(/^\/account\/wishlist$/, async (app) => {
     setTitle('Wishlist'); scrollTop();
-    const { products } = await api('/products');
-    remember(products);
-    const list = products.filter((p) => state.wish.includes(p.id));
-    const content = list.length ? html`<div class="grid">${list.map(productCard)}</div>`
-      : html`<div class="empty"><div class="no-photo">♡</div><h3>Nothing saved yet</h3><p class="muted">Tap ♡ on anything to save it here.</p><a class="btn btn-primary" href="/shop" data-link>Browse ${noun()}</a></div>`;
-    if (state.user) accountShell(app, 'wishlist', content);
-    else mount(app, html`<div class="page-head"><div class="wrap"><h1>Wishlist</h1></div></div><section class="section-tight"><div class="wrap">${content}</div></section>`);
+    const all = await catalog();
+    const draw = () => {
+      const list = all.filter((p) => state.wish.includes(p.id));
+      const ready = list.filter((p) => p.stock.status !== 'out');
+      const total = ready.reduce((a, p) => a + p.pricing.price, 0);
+      const content = list.length ? html`<div class="wish-bar"><span><b>${list.length}</b> saved · ${ready.length} in stock · ${money(total)} together</span>
+          ${ready.length ? html`<button class="btn btn-primary btn-sm" type="button" id="wishAll">Add ${ready.length} to cart</button>` : ''}
+          <button class="btn btn-ghost-dark btn-sm" type="button" id="wishShare">↗ Share list</button></div>
+        <div class="grid" id="wishGrid">${list.map(productCard)}</div>`
+        : html`<div class="empty"><div class="no-photo">♡</div><h3>Nothing saved yet</h3><p class="muted">Tap ♡ on anything to save it here.</p><a class="btn btn-primary" href="/shop" data-link>Browse ${noun()}</a></div>`;
+      if (state.user) accountShell(app, 'wishlist', content);
+      else mount(app, html`<div class="page-head"><div class="wrap"><h1>Wishlist</h1></div></div><section class="section-tight"><div class="wrap">${content}</div></section>`);
+      wire(app);
+      $('#wishAll')?.addEventListener('click', (e) => {
+        for (const p of ready) {
+          const line = state.cart.find((i) => i.productId === p.id);
+          if (!line) state.cart.push({ productId: p.id, qty: 1 });
+        }
+        saveCart(); flyToCart(e.currentTarget, ready[0]); setTimeout(() => updateCartCount(true), 600);
+        toast(`Added ${ready.length} items to your cart`, { action: 'View cart', onAction: () => go('/cart') });
+      });
+      $('#wishShare')?.addEventListener('click', async () => {
+        const text = list.map((p) => `• ${p.name} – ${money(p.pricing.price)} ${location.origin}/product/${p.slug}`).join('\n');
+        try {
+          if (navigator.share) await navigator.share({ title: 'My list', text });
+          else { await navigator.clipboard.writeText(text); toast('List copied ✓ Paste it in WhatsApp.'); }
+        } catch { /* closed */ }
+      });
+    };
+    draw();
+    // Un-saving a card takes it off this page (with Undo).
+    const onWish = (e) => {
+      const b = e.target.closest('[data-wish]'); if (!b) return;
+      const id = Number(b.dataset.wish);
+      setTimeout(() => {
+        if (state.wish.includes(id)) return;
+        const card = b.closest('.card');
+        card?.classList.add('leaving');
+        setTimeout(draw, 250);
+        toast('Removed from saved', { action: 'Undo', onAction: () => { state.wish.push(id); saveWish(); draw(); } });
+      }, 0);
+    };
+    app.addEventListener('click', onWish);
+    state.cleanup.push(() => app.removeEventListener('click', onWish));
   });
 
   /* ---------------- ABOUT / CONTACT ---------------- */

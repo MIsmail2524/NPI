@@ -118,12 +118,15 @@ before(async () => {
   execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/create-owner.js'], {
     cwd: ROOT, env: { ...env, OWNER_EMAIL: 'boss@npi.test', OWNER_NAME: 'Boss', OWNER_PASSWORD: 'Owner2026pass' }, stdio: 'ignore'
   });
-  server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], { cwd: ROOT, env, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
+  server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'server/index.js'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  server.stderr.on('data', (d) => { stderr += d; });
+  // Test files run side by side, so a busy machine may need a while.
+  for (let i = 0; i < 200; i++) {
     try { if ((await fetch(`${BASE}/api/store`)).ok) return; } catch { /* starting */ }
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error('server did not start');
+  throw new Error(`server did not start: ${stderr.slice(-2000)}`);
 });
 after(() => { server?.kill(); fakeServer.close(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
