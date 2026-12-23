@@ -1,6 +1,6 @@
-# NPI Global Trading: Store + Owner Dashboard
+# Shop website + Owner Dashboard
 
-A complete online store for NPI Global Trading's hand tools, with a separate **Owner Dashboard** that a non-technical owner can use for everything: prices, photos, descriptions, stock, deals (Jumma Deal, flash sales…), orders and settings.
+A complete online store with a separate **Owner Dashboard**. It ships set up for NPI Global Trading's hand tools, and any shop can make it its own from **Look & brand** (name, logo, brand colour, what it sells, which extra pages to show) without touching code. The dashboard that a non-technical owner can use for everything: prices, photos, descriptions, stock, deals (Jumma Deal, flash sales…), orders and settings.
 
 - **Shop:** `http://localhost:3000`
 - **Owner Dashboard:** `http://localhost:3000/admin` (owner login required; there's also an "Owner login" link in the shop footer)
@@ -23,6 +23,10 @@ Product prices are **opening estimates in PKR** and every product starts with **
 
 | Dashboard page | What it's for |
 |---|---|
+| Today | Getting-started checklist until the shop is ready, then sales, new orders, low stock |
+| Search (top bar, press `/`) | Find any product, order or customer from any page |
+| Look & brand | Shop name, logo, brand colour (button text turns black or white automatically for readability), the word for what you sell, search hint, switch the product finder / try-it lab / moving previews on or off |
+| Connect RetailOS | Paste address, shop code and key, press Test, then Connect; shows sync status and problems in plain words |
 | Overview | Today's/7-day/30-day sales, new orders, low stock, best sellers, running deals |
 | Products | Change price, sale price and stock **inline** (saves instantly); show/hide; feature; duplicate; bin with undo; bulk actions (e.g. "put 10 products on 15% sale") |
 | Product editor | Name, category, photos (drag-and-drop; resized and background-removed automatically), **product video setup** (demo type, tap-to-place hinge/tip/close-ups, preview), **Tool Finder tags**, optional real video, price + one-tap discounts, bulk discount, stock in/out with reason and history, description, specs, uses, live preview |
@@ -66,7 +70,7 @@ npm run sync-catalog
 
 ## Connected to the shop (RetailOS)
 
-The website can work together with the shop's own system, RetailOS (billing, credit and installments, recovery, stock). Set the three `RETAILOS_*` values in `.env` (see `.env.example`); the key comes from RetailOS desktop → **Settings → Website → Connect a website**.
+The website can work together with the shop's own system, RetailOS (billing, credit and installments, recovery, stock). The owner connects it in the dashboard under **Connect RetailOS** (address, shop code and the key from RetailOS desktop → **Settings → Website → Connect a website**; the key is tested before it is saved, stored encrypted, and never shown again). A technician may instead set the `RETAILOS_*` values in `.env` (see `.env.example`); those then take priority.
 
 - **Orders:** every website order appears in RetailOS **Orders** (marked "website") and the shop gets a WhatsApp message. If RetailOS cannot be reached, the order is sent again automatically (1, 5, 15, 60 minutes …); the Overview page shows any order not sent yet.
 - **Order steps:** when the shop confirms, sends out (with vehicle and driver) or delivers the order in RetailOS, the website order follows (Confirmed → Shipped → Delivered), and the customer gets WhatsApp messages from the shop.
@@ -85,6 +89,7 @@ Security: the integration key can only read products and stock, send orders and 
 - Customers can only see their own orders; the owner dashboard and its files are only served to the logged-in owner.
 - Uploads are checked by their real bytes (JPG/PNG/WEBP/GIF/MP4/WEBM only; SVG/HTML rejected), get random names, have GPS/EXIF data stripped, and are served in a sandbox.
 - Full activity log of owner actions.
+- Secrets at rest: the RetailOS key and customers' RetailOS sessions are sealed with AES-256-GCM using `RETAILOS_TOKEN_SECRET` or a random `secret.key` created next to the database (owner-only file; back it up with the database).
 - RetailOS connection: limited-scope key, phone ownership proven by WhatsApp code, encrypted server-side sessions, HTTPS only, rate limits on code requests and code tries.
 - `npm audit` runs in CI on every change; no known vulnerable dependencies.
 
@@ -94,7 +99,7 @@ Run the automated checks with `npm test`.
 
 1. Run behind HTTPS (e.g. nginx or Caddy as a reverse proxy) and start with `NODE_ENV=production` (secure cookies, HSTS). Behind a proxy also set `TRUST_PROXY=1`.
 2. `HOST=0.0.0.0` if the proxy is on another machine (default listens on 127.0.0.1 only).
-3. Back up `data/npi.sqlite` and the `uploads/` folder regularly. The dashboard's "Download backup" covers product data only.
+3. Back up `data/npi.sqlite`, `data/secret.key` and the `uploads/` folder regularly (without `secret.key`, the saved RetailOS connection must be entered again). The dashboard's "Download backup" covers product data only.
 4. Never set `NPI_RATE_MULT` in production (it exists only for tests).
 
 ## Project layout
