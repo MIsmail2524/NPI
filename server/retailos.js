@@ -18,7 +18,9 @@
    browser. Tokens are stored encrypted (AES-256-GCM).
    ============================================================ */
 const crypto = require('node:crypto');
-const { db, tx } = require('./db');
+const fs = require('node:fs');
+const path = require('node:path');
+const { db, tx, DB_PATH } = require('./db');
 
 const RETRY_MINUTES = [1, 5, 15, 60, 180, 720];
 const FINAL = new Set(['delivered', 'cancelled']);
@@ -54,14 +56,26 @@ CREATE TABLE IF NOT EXISTS retailos_links (
 );
 `);
 
+/** HTTPS, or plain HTTP only for a server on this machine (development). */
+function safeUrl(url) {
+  return /^https:\/\/[^\s/]+(\/[^\s]*)?$/.test(url) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(url);
+}
+
+function stored(key) {
+  try { return db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value || ''; } catch { return ''; }
+}
+
+/** .env wins (for servers set up by a technician); otherwise the owner's
+    choices from the dashboard (Connect RetailOS page). */
 function config() {
-  const url = (process.env.RETAILOS_API_URL || '').replace(/\/+$/, '');
-  const key = process.env.RETAILOS_INTEGRATION_KEY || '';
-  const shop = (process.env.RETAILOS_SHOP_CODE || '').trim().toLowerCase();
-  const enabled = /^https?:\/\/[^\s/]+/.test(url) && key.startsWith('rtl_') && shop.length > 0;
-  // Plain HTTP only for a server on this machine (development).
-  const safe = url.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(url);
-  return { url, key, shop, enabled: enabled && safe, syncPrices: process.env.RETAILOS_SYNC_PRICES === '1' };
+  const fromEnv = Boolean(process.env.RETAILOS_API_URL);
+  const url = (fromEnv ? process.env.RETAILOS_API_URL : stored('retailos_url')).replace(/\/+$/, '');
+  const sealed = stored('retailos_key_enc');
+  const key = fromEnv ? (process.env.RETAILOS_INTEGRATION_KEY || '') : ((sealed && open(sealed)) || '');
+  const shop = ((fromEnv ? process.env.RETAILOS_SHOP_CODE : stored('retailos_shop')) || '').trim().toLowerCase();
+  const syncPrices = fromEnv ? process.env.RETAILOS_SYNC_PRICES === '1' : stored('retailos_sync_prices') === '1';
+  const enabled = safeUrl(url) && key.startsWith('rtl_') && shop.length > 0;
+  return { url, key, shop, enabled, syncPrices, source: fromEnv ? 'env' : 'settings' };
 }
 
 function enabled() {
@@ -77,8 +91,8 @@ class RetailOSError extends Error {
 }
 
 /** One call to RetailOS with a timeout. `auth` is the integration key or a customer token. */
-async function call(method, path, { auth, body, fetchImpl = globalThis.fetch } = {}) {
-  const { url } = config();
+async function call(method, path, { auth, body, fetchImpl = globalThis.fetch, base } = {}) {
+  const url = base || config().url;
   const res = await fetchImpl(`${url}${path}`, {
     method,
     headers: {
@@ -98,9 +112,23 @@ async function call(method, path, { auth, body, fetchImpl = globalThis.fetch } =
 }
 
 /* ---------- token encryption (customer tokens at rest) ---------- */
+/** Secret for sealing tokens and keys at rest: RETAILOS_TOKEN_SECRET, or a
+    random one kept next to the database (created once, owner-only file). */
+let masterSecret = null;
+function secret() {
+  if (process.env.RETAILOS_TOKEN_SECRET) return process.env.RETAILOS_TOKEN_SECRET;
+  if (masterSecret) return masterSecret;
+  const file = path.join(path.dirname(DB_PATH), 'secret.key');
+  try {
+    masterSecret = fs.readFileSync(file, 'utf8').trim();
+  } catch {
+    masterSecret = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(file, masterSecret, { mode: 0o600, flag: 'wx' });
+  }
+  return masterSecret;
+}
 function tokenKey() {
-  const secret = process.env.RETAILOS_TOKEN_SECRET || config().key;
-  return crypto.createHash('sha256').update(`retailos-token:${secret}`).digest();
+  return crypto.createHash('sha256').update(`retailos-token:${secret()}`).digest();
 }
 function seal(plain) {
   const iv = crypto.randomBytes(12);
@@ -234,6 +262,7 @@ const state = { lastRunAt: null, lastError: '' };
 async function runOnce(opts = {}) {
   if (!enabled()) return;
   const now = opts.now || Date.now();
+  if (opts.fullSync) lastCatalog = 0;
   try {
     await pushOrders(opts);
     await pullStatuses(opts);
@@ -248,8 +277,44 @@ async function runOnce(opts = {}) {
   state.lastRunAt = now;
 }
 
+/** Try an address, shop and key without saving them. */
+async function testConnection({ url, key }, opts = {}) {
+  if (!safeUrl(url)) return { ok: false, problem: 'The address must start with https:// (for example https://api.myshop.pk).' };
+  if (!key.startsWith('rtl_')) return { ok: false, problem: 'The key starts with rtl_. Copy it again from RetailOS → Settings → Website.' };
+  try {
+    const items = await call('GET', '/v1/integration/products', { auth: key, base: url, ...opts });
+    const list = Array.isArray(items) ? items : [];
+    const known = new Set(db.prepare("SELECT sku FROM products WHERE deleted_at IS NULL AND sku != ''").all().map((r) => r.sku));
+    return { ok: true, products: list.length, matched: list.filter((i) => known.has(i.code)).length };
+  } catch (err) {
+    if (err instanceof RetailOSError && err.status === 401) return { ok: false, problem: 'RetailOS did not accept this key. It may have been stopped; make a new one.' };
+    if (err instanceof RetailOSError) return { ok: false, problem: `RetailOS answered with an error (${err.status}).` };
+    return { ok: false, problem: 'Could not reach this address. Check it and the internet connection.' };
+  }
+}
+
+/** Save the dashboard's connection (the key is stored sealed). */
+function saveConnection({ url, shop, key, syncPrices }) {
+  const upd = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  tx(() => {
+    upd.run('retailos_url', url);
+    upd.run('retailos_shop', shop);
+    upd.run('retailos_sync_prices', syncPrices ? '1' : '0');
+    if (key) {
+      upd.run('retailos_key_enc', seal(key));
+      upd.run('retailos_key_hint', key.slice(-4));
+    }
+  });
+  lastCatalog = 0;
+}
+
+function disconnect() {
+  db.prepare("DELETE FROM settings WHERE key IN ('retailos_url','retailos_shop','retailos_key_enc','retailos_key_hint','retailos_sync_prices')").run();
+}
+
 function start() {
-  if (timer || !enabled()) return;
+  if (timer) return;
+  // Always ticking: the owner may connect RetailOS later from the dashboard.
   timer = setInterval(() => { runOnce().catch(() => {}); }, INTERVAL_MS);
   timer.unref();
   runOnce().catch(() => {});
@@ -263,7 +328,12 @@ function status() {
     FROM retailos_orders`).get();
   const failing = db.prepare(`SELECT o.code, r.attempts, r.last_error FROM retailos_orders r JOIN orders o ON o.id = r.order_id
                               WHERE r.sent_at IS NULL AND r.attempts > 0 ORDER BY o.id DESC LIMIT 10`).all();
-  return { enabled: enabled(), waiting: counts.waiting || 0, sent: counts.sent || 0, failing, ...state };
+  const c = config();
+  return {
+    enabled: c.enabled, source: c.source, url: c.url, shop: c.shop, syncPrices: c.syncPrices,
+    keyHint: c.source === 'env' ? (c.key ? c.key.slice(-4) : '') : stored('retailos_key_hint'),
+    waiting: counts.waiting || 0, sent: counts.sent || 0, failing, ...state
+  };
 }
 
 /* ---------- customer account link ---------- */
@@ -327,6 +397,6 @@ async function account(userId, opts = {}) {
 }
 
 module.exports = {
-  config, enabled, queueOrder, pushOrders, pullStatuses, syncCatalog, runOnce, start, status,
+  config, enabled, safeUrl, testConnection, saveConnection, disconnect, queueOrder, pushOrders, pullStatuses, syncCatalog, runOnce, start, status,
   requestCode, link, unlink, account, linkFor, RetailOSError, STATUS_MAP, _seal: seal, _open: open
 };

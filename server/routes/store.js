@@ -12,7 +12,8 @@ const retailos = require('../retailos');
 const router = express.Router();
 
 const PUBLIC_SETTING_KEYS = ['store_name', 'tagline', 'hero_title', 'hero_text', 'announcement', 'currency', 'timezone',
-  'delivery_fee', 'free_delivery_over', 'contact_email', 'contact_phone', 'contact_whatsapp', 'address', 'about_text', 'allow_orders'];
+  'delivery_fee', 'free_delivery_over', 'contact_email', 'contact_phone', 'contact_whatsapp', 'address', 'about_text', 'allow_orders',
+  'logo_url', 'brand_color', 'product_noun', 'search_hint', 'feature_finder', 'feature_lab', 'feature_videos'];
 
 function liveProducts() {
   return db.prepare('SELECT * FROM products WHERE active = 1 AND deleted_at IS NULL').all();

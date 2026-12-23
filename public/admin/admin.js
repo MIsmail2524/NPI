@@ -48,7 +48,9 @@
     category_deleted: 'Deleted a category', promotion_created: 'Created a deal', promotion_updated: 'Edited a deal', promotion_toggled: 'Switched a deal on/off',
     promotion_deleted: 'Deleted a deal', order_status: 'Updated an order', customer_disabled: 'Blocked a customer', customer_enabled: 'Unblocked a customer',
     review_deleted: 'Deleted a review', settings_updated: 'Changed store settings', password_changed: 'Changed password', catalog_exported: 'Downloaded a backup',
-    catalog_imported: 'Imported products', login_failed: 'Failed login attempt'
+    catalog_imported: 'Imported products', login_failed: 'Failed login attempt',
+    retailos_connected: 'Connected RetailOS', retailos_disconnected: 'Disconnected RetailOS', shop_account_linked: 'Customer linked their shop account',
+    shop_account_unlinked: 'Customer unlinked their shop account'
   };
 
   const catName = (id) => S.cats.find((c) => c.id === id)?.name || 'No category';
@@ -163,7 +165,9 @@
   /* ============================================================
      router
      ============================================================ */
-  const TITLES = { dashboard: 'Overview', products: 'Products', stock: 'Stock', deals: 'Deals & sales', orders: 'Orders', categories: 'Categories', customers: 'Customers', reviews: 'Reviews', messages: 'Messages', settings: 'Store settings', activity: 'Activity log', backup: 'Backup & import' };
+  const TITLES = { dashboard: 'Today', products: 'Products', stock: 'Stock', deals: 'Deals & sales', orders: 'Orders', categories: 'Categories', customers: 'Customers', reviews: 'Reviews', messages: 'Messages', settings: 'Shop details', brand: 'Look & brand', connect: 'Connect RetailOS', activity: 'Activity log', backup: 'Backup & import' };
+  // The one main button in the top bar, only where it makes sense.
+  const TOP_ACTION = { products: ['＋ Add product', '#/products/new'], dashboard: ['＋ Add product', '#/products/new'], deals: ['＋ New deal', '#/deals'], categories: ['＋ Add product', '#/products/new'] };
   let lastHash = location.hash;
   async function route() {
     if (S.dirty && !await NPI.confirmBox({ title: 'Leave without saving?', text: 'You have changes on this page that are not saved yet.', ok: 'Leave page', cancel: 'Stay here', danger: true })) {
@@ -175,7 +179,11 @@
     const [page, arg] = (location.hash.replace(/^#\/?/, '').split('?')[0] || 'dashboard').split('/');
     $$('#sideNav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === page));
     $('#side').classList.remove('open'); $('#sideBackdrop').classList.remove('open');
-    $('#pageTitle').textContent = TITLES[page] || 'Overview';
+    $('#pageTitle').textContent = TITLES[page] || 'Today';
+    document.title = `${TITLES[page] || 'Today'} · Shop dashboard`;
+    const top = TOP_ACTION[page];
+    $('#topAdd').hidden = !top || arg === 'new';
+    if (top) { $('#topAdd').textContent = top[0]; $('#topAdd').href = top[1]; }
     const view = $('#view');
     mount(view, html`<div class="skel"></div><br><div class="skel"></div>`);
     window.scrollTo(0, 0);
@@ -201,6 +209,8 @@
       set('#navMsgs', d.counts.unreadMessages || 0);
       set('#navLow', d.lowStock.length || 0);
       if (S.products.length) set('#navPrices', S.products.filter((p) => !p.priceConfirmed).length);
+      const rc = d.retailos;
+      $('#navConnect').hidden = !(rc?.enabled && (rc.lastError || rc.failing.length));
     } catch { /* ignore */ }
   }
 
@@ -216,13 +226,28 @@
     const noPhoto = S.products.filter((p) => !p.images.length).length;
     const hour = new Date().getHours();
     const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    const st = S.settings || (S.settings = (await api('/admin/settings')).settings);
+    const steps = [
+      [st.logo_url && st.logo_url !== '/img/npi-logo.webp' || st.store_name !== 'NPI Global Trading', 'Put your shop name and logo', '#/brand'],
+      [Boolean(st.contact_phone && st.contact_phone !== '+92 300 0000000'), 'Add your phone number', '#/settings'],
+      [Boolean(st.contact_whatsapp), 'Add your WhatsApp number (chat button on the shop)', '#/settings'],
+      [!/IBAN: —/.test(st.bank_details || ''), 'Add bank details for bank transfers', '#/settings'],
+      [unconfirmed === 0, 'Check every product price', '#/products?filter=price'],
+      [noPhoto === 0, 'Give every product a photo', '#/products?filter=nophoto'],
+      [Boolean(d.retailos?.enabled), 'Connect RetailOS (orders, stock and customer bills in one place)', '#/connect']
+    ];
+    const done = steps.filter((x) => x[0]).length;
+    const checklist = done === steps.length ? '' : html`<div class="card setup"><div class="card-head"><h3>Getting your shop ready: ${done} of ${steps.length} done</h3></div>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${steps.length}" aria-valuenow="${done}" aria-label="Setup progress"><span data-w="${(done / steps.length) * 100}"></span></div>
+      <ol class="steps-list">${steps.map(([ok, text, href]) => html`<li class="${ok ? 'ok' : ''}">${ok ? html`<span aria-hidden="true">✅</span> <s>${text}</s><span class="sr-only"> (done)</span>` : html`<span aria-hidden="true">⬜</span> <a href="${href}">${text} →</a>`}</li>`)}</ol></div><br>`;
     mount(view, html`
       <p class="muted">${hello}, ${S.me.name.split(' ')[0]}! Here's how your store is doing.</p><br>
+      ${checklist}
       ${d.byStatus.pending ? html`<a class="callout" href="#/orders"><span class="c-icon">🧾</span><div><b>${d.byStatus.pending} new order${d.byStatus.pending === 1 ? '' : 's'} waiting for you</b><p>Call the customer, then press “Confirm order”.</p></div><span class="spacer"></span><span class="btn btn-primary">Open orders →</span></a>` : ''}
-      ${unconfirmed ? html`<a class="callout" href="#/products?filter=price"><span class="c-icon">💰</span><div><b>${unconfirmed} product price${unconfirmed === 1 ? '' : 's'} to check</b><p>These prices were set automatically when your catalog was loaded. Check each one and correct it if needed. It takes a few seconds per product.</p></div><span class="spacer"></span><span class="btn btn-dark">Check prices →</span></a>` : ''}
+      ${unconfirmed && !checklist ? html`<a class="callout" href="#/products?filter=price"><span class="c-icon">💰</span><div><b>${unconfirmed} product price${unconfirmed === 1 ? '' : 's'} to check</b><p>These prices were set automatically when your catalog was loaded. Check each one and correct it if needed. It takes a few seconds per product.</p></div><span class="spacer"></span><span class="btn btn-dark">Check prices →</span></a>` : ''}
       ${d.retailos?.enabled && d.retailos.failing.length ? html`<div class="callout"><span class="c-icon">🔌</span><div><b>${d.retailos.failing.length} order${d.retailos.failing.length === 1 ? '' : 's'} not yet in RetailOS</b><p>They are retried automatically. Last problem: ${d.retailos.failing[0].last_error || 'no answer'} (${d.retailos.failing[0].code}).</p></div></div>` : ''}
       ${d.retailos?.enabled && d.retailos.lastError ? html`<div class="callout"><span class="c-icon">🔌</span><div><b>RetailOS cannot be reached</b><p>Stock and order steps will update when it is back. ${d.retailos.lastError}</p></div></div>` : ''}
-      ${noPhoto ? html`<a class="callout blue" href="#/products?filter=nophoto"><span class="c-icon">📷</span><div><b>${noPhoto} product${noPhoto === 1 ? '' : 's'} without photos</b><p>Products with photos sell much better.</p></div></a>` : ''}
+      ${noPhoto && !checklist ? html`<a class="callout blue" href="#/products?filter=nophoto"><span class="c-icon">📷</span><div><b>${noPhoto} product${noPhoto === 1 ? '' : 's'} without photos</b><p>Products with photos sell much better.</p></div></a>` : ''}
       <div class="grid-kpi">
         <div class="card kpi"><span class="k-icon">💵</span><div class="k-label">Sales today</div><div class="k-value">${money(d.today.revenue)}</div><div class="k-sub">${d.today.orders} order${d.today.orders === 1 ? '' : 's'}</div></div>
         <div class="card kpi"><span class="k-icon">📅</span><div class="k-label">Last 7 days</div><div class="k-value">${money(d.week.revenue)}</div><div class="k-sub">${d.week.orders} orders</div></div>
@@ -892,6 +917,8 @@
     const counts = (s) => (s === 'all' ? r.orders.length : r.orders.filter((o) => o.status === s).length);
     mount(view, html`<div class="toolbar"><input class="search-in" id="oq" type="search" placeholder="🔍 Search order number, name or phone…"></div>
       <div class="chips" id="ochips"></div><div id="olist"></div>`);
+    const preset = new URLSearchParams(location.hash.split('?')[1] || '').get('q');
+    if (preset) { st.status = 'all'; setTimeout(() => { const i = $('#oq'); if (i) { i.value = preset; i.dispatchEvent(new Event('input', { bubbles: true })); } }); }
     const card = (o) => {
       const wa = waLink(o.customer.phone);
       return html`<div class="card order" data-code="${o.code}">
@@ -1003,6 +1030,8 @@
     const { customers } = await api('/admin/customers');
     mount(view, html`<div class="toolbar"><input class="search-in" id="cq" type="search" placeholder="🔍 Search customers…"></div>
       <div class="card table-wrap"><table class="table"><tr><th>Customer</th><th>Contact</th><th>Orders</th><th>Spent</th><th>Joined</th><th>Account</th></tr><tbody id="ctb"></tbody></table></div>`);
+    const preset = new URLSearchParams(location.hash.split('?')[1] || '').get('q');
+    if (preset) setTimeout(() => { const i = $('#cq'); if (i) { i.value = preset; i.dispatchEvent(new Event('input', { bubbles: true })); } });
     const draw = (q = '') => mount($('#ctb'), customers.length ? html`${customers.filter((c) => `${c.name} ${c.email} ${c.phone}`.toLowerCase().includes(q)).map((c) => html`<tr>
       <td><b>${c.name}</b><div class="small muted">${c.last_login_at ? `last seen ${NPI.ago(c.last_login_at)}` : ''}</div></td>
       <td><a href="mailto:${c.email}">${c.email}</a>${c.phone ? html`<div class="mono small">${c.phone}${waLink(c.phone) ? html` · <a href="${waLink(c.phone)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}</div>` : ''}</td>
@@ -1060,7 +1089,7 @@
     const ta = (name, label, help = '') => html`<div class="field"><label for="s_${name}">${label}</label><textarea id="s_${name}" name="${name}">${s[name] || ''}</textarea>${help ? html`<span class="help">${help}</span>` : ''}</div>`;
     mount(view, html`<form id="sform" novalidate><div class="grid-2e">
       <div>
-        <div class="card section-card"><h3>🏪 Store</h3><div class="section-body">${f('store_name', 'Store name')}${f('tagline', 'Tagline (under the logo)')}${f('announcement', 'Announcement bar', 'The green strip at the very top of every page.')}${f('hero_title', 'Homepage headline', 'The last word is highlighted in green.')}${ta('hero_text', 'Homepage intro text')}${ta('about_text', 'About us text')}</div></div>
+        <div class="card section-card"><h3>🏪 Home page texts</h3><div class="section-body"><p class="help">Shop name, logo and colour are under <a href="#/brand">Look &amp; brand</a>.</p>${f('announcement', 'Announcement bar', 'The green strip at the very top of every page.')}${f('hero_title', 'Homepage headline', 'The last word is highlighted in green.')}${ta('hero_text', 'Homepage intro text')}${ta('about_text', 'About us text')}</div></div>
       </div>
       <div>
         <div class="card section-card"><h3>💵 Money &amp; delivery</h3><div class="section-body">
@@ -1083,12 +1112,146 @@
       e.preventDefault(); const d = NPI.formData(form);
       d.delivery_fee = toMinor(d.delivery_fee) || 0; d.free_delivery_over = toMinor(d.free_delivery_over) || 0;
       const btn = $('#setSave'); NPI.busy(btn, true);
-      try { await api('/admin/settings', { method: 'PUT', body: d }); S.dirty = false; $('#setDirty').hidden = true; toast('Settings saved ✓ The shop is updated.'); NPI.setCurrency(d.currency); }
+      try { const r = await api('/admin/settings', { method: 'PUT', body: d }); S.settings = r.settings; S.dirty = false; $('#setDirty').hidden = true; toast('Settings saved ✓ The shop is updated.'); NPI.setCurrency(d.currency); }
       catch (x) { NPI.showFieldError(form, x); } finally { NPI.busy(btn, false); }
     });
     $('#pwForm').addEventListener('submit', async (e) => {
       e.preventDefault(); const f2 = e.currentTarget;
       try { await api('/auth/change-password', { method: 'POST', body: NPI.formData(f2) }); f2.reset(); toast('Password changed ✓'); } catch (x) { NPI.showFieldError(f2, x); }
+    });
+  };
+
+  /* ============================================================
+     LOOK & BRAND — any shop can make the website its own
+     ============================================================ */
+  /** Readable text colour (black or white) on a background colour. */
+  function textOn(hex) {
+    const c = hex.replace('#', '');
+    const lin = (i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+    return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#15171A' : '#FFFFFF';
+  }
+  PAGES.brand = async (view) => {
+    const { settings: s } = await api('/admin/settings');
+    const SWATCHES = [['#FFC72C', 'Yellow'], ['#F97316', 'Orange'], ['#DC2626', 'Red'], ['#DB2777', 'Pink'], ['#7C3AED', 'Purple'], ['#2563EB', 'Blue'], ['#0891B2', 'Sea blue'], ['#0F766E', 'Teal'], ['#16A34A', 'Green'], ['#15171A', 'Black']];
+    mount(view, html`<form id="bform" novalidate><div class="grid-2e">
+      <div>
+        <div class="card section-card"><h3>🏷 Name and logo</h3><div class="section-body">
+          <div class="field"><label for="b_name">Shop name</label><input type="text" id="b_name" name="store_name" maxlength="60" value="${s.store_name}"></div>
+          <div class="field"><label for="b_tag">Short line under the name</label><input type="text" id="b_tag" name="tagline" maxlength="80" value="${s.tagline}"><span class="help">For example: Hardware, paint and sanitary, at trade prices</span></div>
+          <div class="field"><span class="label">Logo</span>
+            <div class="logo-pick"><span class="logo-box"><img id="b_logo_img" src="${s.logo_url || '/favicon.svg'}" alt="Current logo"></span>
+              <label class="btn btn-dark">Choose a picture…<input type="file" id="b_logo" accept="image/png,image/jpeg,image/webp" hidden></label></div>
+            <input type="hidden" name="logo_url" id="b_logo_url" value="${s.logo_url}"><span class="help">A square or wide picture works best. It is made small automatically.</span></div>
+        </div></div>
+        <div class="card section-card"><h3>🗣 Words on the shop</h3><div class="section-body">
+          <div class="field"><label for="b_noun">What do you sell? (one word)</label><input type="text" id="b_noun" name="product_noun" maxlength="30" value="${s.product_noun}"><span class="help">Used in menus, e.g. "All tools", "All products", "All tiles".</span></div>
+          <div class="field"><label for="b_hint">Search box hint</label><input type="text" id="b_hint" name="search_hint" maxlength="80" value="${s.search_hint}"><span class="help">For example: Search taps, pipes, paint…</span></div>
+        </div></div>
+      </div>
+      <div>
+        <div class="card section-card"><h3>🎨 Brand colour</h3><div class="section-body">
+          <p class="help">Used for buttons and highlights. The text on buttons turns black or white by itself so it is always easy to read.</p>
+          <div class="swatches" role="radiogroup" aria-label="Brand colour">${SWATCHES.map(([c, name]) => html`<button type="button" class="swatch" role="radio" aria-checked="${c.toLowerCase() === (s.brand_color || '').toLowerCase()}" aria-label="${name}" title="${name}" data-color="${c}" data-bg="${c}"></button>`)}
+            <label class="swatch other" title="Any colour">＋<input type="color" id="b_color_any" value="${s.brand_color}" aria-label="Any colour"></label></div>
+          <input type="hidden" name="brand_color" id="b_color" value="${s.brand_color}">
+          <div class="preview-shop" id="b_preview" aria-label="Preview">
+            <div class="pv-head"><img id="pv_logo" src="${s.logo_url}" alt=""><b id="pv_name">${s.store_name}</b></div>
+            <div class="pv-body"><span class="muted small">Preview</span><button type="button" class="pv-btn" id="pv_btn" tabindex="-1">Add to cart</button></div>
+          </div>
+        </div></div>
+        <div class="card section-card"><h3>🧩 Extra shop pages</h3><div class="section-body">
+          <label class="switch"><input type="checkbox" name="feature_finder" ${s.feature_finder === '1' ? 'checked' : ''}> Product finder (asks the customer about their job and suggests products)</label>
+          <label class="switch"><input type="checkbox" name="feature_lab" ${s.feature_lab === '1' ? 'checked' : ''}> Try-it lab (interactive demos for hand tools)</label>
+          <label class="switch"><input type="checkbox" name="feature_videos" ${s.feature_videos === '1' ? 'checked' : ''}> Moving product previews on product cards</label>
+          <span class="help">Switch off what does not fit what you sell. The rest of the shop works the same.</span>
+        </div></div>
+      </div></div>
+      <div class="sticky-save"><button class="btn btn-primary btn-lg" type="submit" id="bSave">💾 Save and update my shop</button><span class="dirty" id="bDirty" hidden>● Unsaved changes</span><a class="btn btn-ghost" href="/" target="_blank" rel="noopener">↗ See my shop</a></div></form>`);
+    const form = $('#bform');
+    const paint = () => {
+      const c = $('#b_color').value;
+      $('#pv_btn').style.background = c; $('#pv_btn').style.color = textOn(c);
+      $$('.swatch[data-bg]').forEach((b) => { b.style.background = b.dataset.bg; b.setAttribute('aria-checked', String(b.dataset.color.toLowerCase() === c.toLowerCase())); });
+      $('#pv_name').textContent = $('#b_name').value || 'My shop';
+      $('#pv_logo').src = $('#b_logo_url').value || '/favicon.svg';
+    };
+    const dirty = () => { S.dirty = true; $('#bDirty').hidden = false; paint(); };
+    paint();
+    form.addEventListener('input', dirty);
+    form.addEventListener('click', (e) => { const b = e.target.closest('.swatch[data-color]'); if (b) { $('#b_color').value = b.dataset.color; $('#b_color_any').value = b.dataset.color; dirty(); } });
+    $('#b_color_any').addEventListener('input', (e) => { $('#b_color').value = e.target.value; dirty(); });
+    $('#b_logo').addEventListener('change', async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      try { const r = await uploadFile(file); $('#b_logo_url').value = r.url; $('#b_logo_img').src = r.url; dirty(); toast('Logo ready. Press Save to use it.'); }
+      catch (x) { err(x); }
+      e.target.value = '';
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); const d = NPI.formData(form);
+      for (const k of ['feature_finder', 'feature_lab', 'feature_videos']) d[k] = Boolean(form.elements[k].checked);
+      const btn = $('#bSave'); NPI.busy(btn, true);
+      try {
+        const r = await api('/admin/settings', { method: 'PUT', body: d });
+        S.settings = r.settings; S.dirty = false; $('#bDirty').hidden = true; applyBrand(r.settings);
+        toast('Saved ✓ Your shop now shows the new look.');
+      } catch (x) { NPI.showFieldError(form, x); } finally { NPI.busy(btn, false); }
+    });
+  };
+
+  /* ============================================================
+     CONNECT RETAILOS — no files to edit, just paste and test
+     ============================================================ */
+  PAGES.connect = async (view) => {
+    const c = await api('/admin/retailos');
+    const fromTech = c.source === 'env';
+    const state = c.enabled
+      ? html`<div class="callout green"><span class="c-icon">✅</span><div><b>Connected to RetailOS</b><p>Website orders go to your RetailOS Orders screen. Stock${c.syncPrices ? ' and prices' : ''} update every few minutes. Customers can see their bills and payments under "Shop account".</p>
+          <p class="small muted">Last check: ${c.lastRunAt ? NPI.ago(c.lastRunAt) : 'not yet'} · ${c.sent} order${c.sent === 1 ? '' : 's'} sent${c.waiting ? ` · ${c.waiting} waiting` : ''}</p></div></div>`
+      : html`<div class="callout blue"><span class="c-icon">🔌</span><div><b>Not connected yet</b><p>RetailOS is the shop's billing, credit and stock system. Connecting it means one set of stock, all orders in one list, and customers can see their bills online.</p></div></div>`;
+    const problems = html`${c.lastError ? html`<div class="callout"><span class="c-icon">⚠</span><div><b>RetailOS could not be reached at the last check</b><p>${c.lastError}. It tries again every minute; nothing is lost.</p></div></div>` : ''}
+      ${c.failing.length ? html`<div class="callout"><span class="c-icon">🧾</span><div><b>${c.failing.length} order${c.failing.length === 1 ? ' is' : 's are'} waiting to go to RetailOS</b><p>${c.failing.map((f) => `${f.code}: ${f.last_error || 'no answer'}`).join(' · ')}</p></div></div>` : ''}`;
+    mount(view, html`${state}${problems}
+      <div class="grid-2e"><form class="card section-card" id="cform" novalidate><h3>${c.enabled ? 'Connection' : 'Connect in 3 steps'}</h3><div class="section-body">
+        ${fromTech ? html`<p>This connection was set up by your technician on the server (${c.url}, shop ${c.shop}). Ask them to change it.</p>` : html`
+        <ol class="howto"><li>In RetailOS on the shop computer, open <b>Settings → Website → Connect a website</b> and copy the key.</li><li>Fill in the three boxes below.</li><li>Press <b>Test</b>, then <b>Connect</b>.</li></ol>
+        <div class="field"><label for="c_url">RetailOS address</label><input type="text" id="c_url" name="url" inputmode="url" placeholder="https://api.myshop.pk" value="${c.url || ''}" required><span class="help">The same address the RetailOS apps use.</span></div>
+        <div class="field"><label for="c_shop">Shop code</label><input type="text" id="c_shop" name="shop" placeholder="e.g. ali-hardware" value="${c.shop || ''}" required><span class="help">The code you type when signing in to RetailOS.</span></div>
+        <div class="field"><label for="c_key">Website key</label><input type="text" id="c_key" name="key" autocomplete="off" spellcheck="false" placeholder="${c.keyHint ? `Saved key …${c.keyHint} (leave empty to keep it)` : 'rtl_…'}"><span class="help">Kept secret: it is stored locked and never shown again.</span></div>
+        <label class="switch"><input type="checkbox" name="syncPrices" ${c.syncPrices ? 'checked' : ''}> Take prices from RetailOS too</label><span class="help">Stock always comes from RetailOS. Matching is by SKU = RetailOS product code.</span>
+        <p id="c_result" role="status" class="summary-line" hidden></p>
+        <div class="row-actions"><button class="btn btn-dark" type="button" id="c_test">Test</button><button class="btn btn-primary" type="submit" id="c_save">${c.enabled ? 'Save changes' : 'Connect'}</button>
+          ${c.enabled ? html`<button class="btn btn-ghost danger-text" type="button" id="c_off">Disconnect</button>` : ''}</div>`}
+      </div></form>
+      <div class="card section-card"><h3>What changes when connected</h3><div class="section-body"><ul class="ticks">
+        <li>Website orders appear in RetailOS → Orders, marked "website", and the shop gets a WhatsApp message.</li>
+        <li>When you confirm, send out or deliver an order in RetailOS, this website and the customer see it.</li>
+        <li>Stock here follows RetailOS, so you never sell what is not on the shelf.</li>
+        <li>Customers who buy on account see their bills, payments and installments under My account → Shop account (after a WhatsApp code).</li></ul>
+        ${c.enabled ? html`<button class="btn btn-dark" type="button" id="c_sync">🔄 Update stock and orders now</button>` : ''}</div></div></div>`);
+    const form = $('#cform');
+    const result = (ok, text) => { const r = $('#c_result'); r.hidden = false; r.textContent = text; r.classList.toggle('bad', !ok); };
+    $('#c_test')?.addEventListener('click', async () => {
+      const btn = $('#c_test'); NPI.busy(btn, true, 'Testing…');
+      try {
+        const t = await api('/admin/retailos/test', { method: 'POST', body: NPI.formData(form) });
+        if (t.ok) result(true, `✓ Works. RetailOS has ${t.products} products with a code; ${t.matched} match products on this website by SKU.`);
+        else result(false, `✕ ${t.problem}`);
+      } catch (x) { NPI.showFieldError(form, x); } finally { NPI.busy(btn, false); }
+    });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); const btn = $('#c_save'); if (!btn) return; NPI.busy(btn, true, 'Connecting…');
+      const d = NPI.formData(form); d.syncPrices = Boolean(form.elements.syncPrices?.checked);
+      try { await api('/admin/retailos', { method: 'PUT', body: d }); toast('Connected ✓ Orders and stock now run through RetailOS.'); route(); }
+      catch (x) { NPI.showFieldError(form, x); result(false, `✕ ${x.message}`); NPI.busy(btn, false); }
+    });
+    $('#c_off')?.addEventListener('click', async () => {
+      if (!await NPI.confirmBox({ title: 'Disconnect RetailOS?', text: 'New website orders will stay on the website only, and stock will no longer update by itself. Orders already sent stay in RetailOS.', ok: 'Disconnect', danger: true })) return;
+      try { await api('/admin/retailos', { method: 'DELETE' }); toast('Disconnected.'); route(); } catch (x) { err(x); }
+    });
+    $('#c_sync')?.addEventListener('click', async () => {
+      const btn = $('#c_sync'); NPI.busy(btn, true, 'Updating…');
+      try { await api('/admin/retailos/sync', { method: 'POST', body: {} }); toast('Updated ✓'); route(); } catch (x) { err(x); NPI.busy(btn, false); }
     });
   };
 
@@ -1126,6 +1289,61 @@
   };
 
   /* ============================================================
+     search in the top bar ( / to focus )
+     ============================================================ */
+  function wireSearch() {
+    const input = $('#globalSearch'); const box = $('#searchResults');
+    let seq = 0; let t = null;
+    const close = () => { box.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+    const show = (r, q) => {
+      const group = (title, items, row) => (items.length ? html`<div class="sr-group"><b>${title}</b>${items.map(row)}</div>` : '');
+      const any = r.products.length + r.orders.length + r.customers.length;
+      mount(box, any ? html`
+        ${group('Products', r.products, (p) => html`<a href="#/products/${p.id}">${p.name}<span class="muted small"> ${p.sku} · ${p.stock} in stock · ${money(p.price)}</span></a>`)}
+        ${group('Orders', r.orders, (o) => html`<a href="#/orders?q=${encodeURIComponent(o.code)}">${o.code} · ${o.name}<span class="muted small"> ${STATUS_TEXT[o.status]} · ${money(o.total)}</span></a>`)}
+        ${group('Customers', r.customers, (c) => html`<a href="#/customers?q=${encodeURIComponent(c.name)}">${c.name}<span class="muted small"> ${c.phone || c.email}</span></a>`)}`
+        : html`<p class="muted small sr-empty">Nothing found for “${q}”.</p>`);
+      box.hidden = false; input.setAttribute('aria-expanded', 'true');
+    };
+    input.addEventListener('input', () => {
+      clearTimeout(t);
+      const q = input.value.trim();
+      if (q.length < 2) { close(); return; }
+      t = setTimeout(async () => {
+        const mine = ++seq;
+        try { const r = await api(`/admin/search?q=${encodeURIComponent(q)}`); if (mine === seq) show(r, q); } catch { /* ignore */ }
+      }, 200);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { input.value = ''; close(); input.blur(); }
+      if (e.key === 'ArrowDown') { const first = $('a', box); if (first) { e.preventDefault(); first.focus(); } }
+      if (e.key === 'Enter') { const first = $('a', box); if (first) { e.preventDefault(); first.click(); } }
+    });
+    box.addEventListener('keydown', (e) => {
+      const links = $$('a', box); const i = links.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' && i < links.length - 1) { e.preventDefault(); links[i + 1].focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); (i > 0 ? links[i - 1] : input).focus(); }
+      if (e.key === 'Escape') { close(); input.focus(); }
+    });
+    box.addEventListener('click', (e) => { if (e.target.closest('a')) { close(); input.value = ''; } });
+    document.addEventListener('click', (e) => { if (!e.target.closest('.top-search')) close(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') && !document.activeElement?.isContentEditable) { e.preventDefault(); input.focus(); }
+    });
+  }
+
+  /** Shop name, logo and colour in the dashboard too. */
+  function applyBrand(s) {
+    if (!s) return;
+    $('#sideName').textContent = s.store_name || 'My shop';
+    $('#sideLogo').src = s.logo_url || '/favicon.svg';
+    if (/^#[0-9a-fA-F]{6}$/.test(s.brand_color || '')) {
+      document.documentElement.style.setProperty('--yellow', s.brand_color);
+      document.documentElement.style.setProperty('--on-brand', textOn(s.brand_color));
+    }
+  }
+
+  /* ============================================================
      boot
      ============================================================ */
   $('#menuBtn').addEventListener('click', () => { $('#side').classList.add('open'); $('#sideBackdrop').classList.add('open'); });
@@ -1141,6 +1359,8 @@
       S.me = me.user; NPI.setCsrf(me.csrf);
       $('#who').textContent = `Logged in as ${me.user.name}`;
       const st = await api('/store'); NPI.setCurrency(st.settings.currency);
+      applyBrand(st.settings);
+      wireSearch();
       route();
     } catch { location.href = '/login?next=/admin'; }
   })();
