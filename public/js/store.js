@@ -44,7 +44,7 @@
 
   const FRAME_MS = 1600;
   function playReel(el) {
-    if (!el || el._playing || NPI.prefersReducedMotion()) return;
+    if (!el || el._playing || NPI.prefersReducedMotion() || document.body.classList.contains('no-videos')) return;
     let imgs; try { imgs = JSON.parse(el.dataset.imgs || '[]'); } catch { imgs = []; }
     if (!imgs.length) return;
     el._playing = true;
@@ -480,7 +480,11 @@
       }
     }
   }
-  const setTitle = (t) => { document.title = t ? `${t} · ${state.store?.settings.store_name || 'NPI Global Trading'}` : `${state.store?.settings.store_name || 'NPI Global Trading'}: Precision Hand Tools`; };
+  const noun = () => state.store?.settings.product_noun || 'products';
+  const setTitle = (t) => {
+    const name = state.store?.settings.store_name || 'Shop';
+    document.title = t ? `${t} · ${name}` : `${name}${state.store?.settings.tagline ? `: ${state.store.settings.tagline}` : ''}`;
+  };
   const scrollTop = () => window.scrollTo({ top: 0, behavior: 'auto' });
 
   /* ============================================================
@@ -500,15 +504,15 @@
       <section class="hero">
         <div class="wrap hero-grid">
           <div>
-            <div class="hero-eyebrow eyebrow">Wholesale &amp; Retail: Hand Tools</div>
+            <div class="hero-eyebrow eyebrow">Wholesale &amp; retail · ${S.tagline}</div>
             <h1>${words.map((w, i) => html`<span class="word ${i === words.length - 1 ? 'accent' : ''}" data-delay="${i * 90}">${w}</span> `)}</h1>
             <p class="lede">${S.hero_text}</p>
             <div class="hero-ctas">
-              <a href="/shop" data-link class="btn btn-primary btn-lg">Shop all tools →</a>
-              <a href="/lab" data-link class="btn btn-ghost btn-lg">▶ Try the Tool Lab</a>
+              <a href="/shop" data-link class="btn btn-primary btn-lg">Shop all ${S.product_noun || 'products'} →</a>
+              <a href="/lab" data-link class="btn btn-ghost btn-lg" data-feature="lab">▶ Try the Tool Lab</a>
             </div>
             <div class="hero-stats">
-              <div class="hero-stat"><strong data-count="${state.store.stats.skus}">0</strong><span>Tools in stock</span></div>
+              <div class="hero-stat"><strong data-count="${state.store.stats.skus}">0</strong><span>${noun()} in stock</span></div>
               <div class="hero-stat"><strong data-count="${cats.length}">0</strong><span>Categories</span></div>
               <div class="hero-stat"><strong>24h</strong><span>Quote turnaround</span></div>
             </div>
@@ -522,7 +526,7 @@
         </div>
       </section>
       <div class="trustbar"><div class="wrap trust-grid">
-        <div class="trust-item"><div class="ti-icon">🛡</div><div><b>Genuine tools</b><span>Sourced direct, warranty backed</span></div></div>
+        <div class="trust-item"><div class="ti-icon">🛡</div><div><b>Genuine ${noun()}</b><span>Sourced direct, warranty backed</span></div></div>
         <div class="trust-item"><div class="ti-icon">🚚</div><div><b>Fast delivery</b><span>${Number(S.free_delivery_over) ? `Free over ${money(S.free_delivery_over)}` : 'Nationwide shipping'}</span></div></div>
         <div class="trust-item"><div class="ti-icon">💵</div><div><b>Cash on delivery</b><span>Pay when it arrives</span></div></div>
         <div class="trust-item"><div class="ti-icon">📦</div><div><b>Bulk pricing</b><span>Automatic volume discounts</span></div></div>
@@ -534,14 +538,14 @@
           <div class="cat-name">${c.name}</div><div class="cat-img">${photo(c.image, c.name)}</div><div class="cat-count">${c.count} tool${c.count === 1 ? '' : 's'}</div><div class="cat-bar"></div></a>`)}</div>
       </div></section>
       <section class="section section-white reveal" id="homeFeatured" hidden><div class="wrap">
-        <div class="section-head"><div><div class="eyebrow">Featured tools</div><h2>Spotlight, in motion.</h2></div><p>Hover a tool to watch it in action, with close-ups of the working end.</p></div>
+        <div class="section-head"><div><div class="eyebrow">Featured ${noun()}</div><h2>In the spotlight.</h2></div><p>Our pick of the week. Hover a picture for a closer look.</p></div>
         <div class="feature-grid" id="featuredGrid"></div>
       </div></section>
-      <section class="section-tight reveal"><div class="wrap"><div class="finder-cta">
+      <section class="section-tight reveal" data-feature="finder"><div class="wrap"><div class="finder-cta">
         <div><div class="eyebrow">🧭 Tool Finder</div><h2>Not sure which tool you need?</h2><p>Tell us the job. We'll match the right tools and show each one working.</p>
           <div class="jobs-mini">${JOBS.slice(0, 6).map((j) => html`<a href="/finder?job=${j.key}" data-link>${j.icon} ${j.title}</a>`)}</div></div>
         <a class="btn btn-primary btn-lg" href="/finder" data-link>Find my tool →</a></div></div></section>
-      <section class="section section-dark reveal"><div class="wrap">
+      <section class="section section-dark reveal" data-feature="lab"><div class="wrap">
         <div class="section-head"><div><div class="eyebrow">The Tool Lab</div><h2>Try before you buy.</h2></div><p>Feel how each tool works with real-feel simulations. Tighten a bolt, drive a nail, read a level.</p></div>
         <div class="lab-tabs" id="homeLabTabs">${['torque', 'hammer', 'level', 'tape'].map((k, i) => html`<button class="lab-tab ${i === 0 ? 'active' : ''}" type="button" data-sim="${k}">${ICON(NPI_SIMS.META[k].icon)} ${NPI_SIMS.META[k].title}</button>`)}</div>
         <div class="lab-layout"><div id="homeSim"></div>
@@ -778,7 +782,7 @@
       <section class="section"><div class="wrap">
         <div class="section-head"><div><div class="eyebrow">Price drops</div><h2>Everything on sale.</h2></div></div>
         ${onSale.length ? html`<div class="grid">${onSale.map(productCard)}</div>`
-          : html`<div class="empty"><div class="no-photo">🏷</div><h3>No discounts right now</h3><p class="muted">New deals drop every week. Check back on Friday for Jumma Deals!</p><a class="btn btn-primary" href="/shop" data-link>Browse all tools</a></div>`}
+          : html`<div class="empty"><div class="no-photo">🏷</div><h3>No discounts right now</h3><p class="muted">New deals drop every week. Check back soon!</p><a class="btn btn-primary" href="/shop" data-link>Browse all ${noun()}</a></div>`}
       </div></section>`);
   });
 
@@ -823,6 +827,7 @@
   }
 
   route(/^\/finder$/, async (app, _m, query) => {
+    if (!featureOn('finder')) { go('/shop', { replace: true }); return; }
     setTitle('Tool Finder'); scrollTop();
     const { products } = await api('/products?sort=popular');
     remember(products);
@@ -904,6 +909,7 @@
 
   /* ---------------- TOOL LAB ---------------- */
   route(/^\/lab$/, async (app, _m, query) => {
+    if (!featureOn('lab')) { go('/shop', { replace: true }); return; }
     setTitle('Tool Lab'); scrollTop();
     const keys = NPI_SIMS.KEYS;
     let current = keys.includes(query.get('tool')) ? query.get('tool') : 'torque';
@@ -985,7 +991,7 @@
               <button class="btn btn-ghost-dark btn-sm" type="button" data-wish="${p.id}">${state.wish.includes(p.id) ? '♥' : '♡'}</button>
               ${isOwner ? html`<a class="btn btn-green btn-sm" href="/admin#/products/${p.id}">✎ Edit this product</a>` : ''}
             </div>
-            <a class="link-btn" href="/finder" data-link>🧭 Not sure it's the right tool? Ask the Tool Finder</a>
+            <a class="link-btn" href="/finder" data-link data-feature="finder">🧭 Not sure it's the right tool? Ask the Tool Finder</a>
             <div class="assure"><div><b>🛡</b>Genuine &amp; warranty</div><div><b>💵</b>Cash on delivery</div><div><b>↩</b>Easy returns</div></div>
             <div>
               <div class="tabs" role="tablist">
@@ -1477,7 +1483,7 @@
     remember(products);
     const list = products.filter((p) => state.wish.includes(p.id));
     const content = list.length ? html`<div class="grid">${list.map(productCard)}</div>`
-      : html`<div class="empty"><div class="no-photo">♡</div><h3>Nothing saved yet</h3><p class="muted">Tap ♡ on any tool to save it here.</p><a class="btn btn-primary" href="/shop" data-link>Browse tools</a></div>`;
+      : html`<div class="empty"><div class="no-photo">♡</div><h3>Nothing saved yet</h3><p class="muted">Tap ♡ on anything to save it here.</p><a class="btn btn-primary" href="/shop" data-link>Browse ${noun()}</a></div>`;
     if (state.user) accountShell(app, 'wishlist', content);
     else mount(app, html`<div class="page-head"><div class="wrap"><h1>Wishlist</h1></div></div><section class="section-tight"><div class="wrap">${content}</div></section>`);
   });
@@ -1589,9 +1595,33 @@
     $('#ownerBtn').hidden = u?.role !== 'owner';
   }
 
+  /** Black or white text, whichever reads better on the brand colour. */
+  function textOn(hex) {
+    const c = hex.replace('#', '');
+    const lin = (i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const L = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+    return (L + 0.05) / 0.05 >= 1.05 / (L + 0.05) ? '#15171A' : '#FFFFFF';
+  }
+  const featureOn = (name) => state.store?.settings[`feature_${name}`] !== '0';
+
   function applyStoreChrome() {
     const S = state.store.settings;
     NPI.setCurrency(S.currency);
+    if (/^#[0-9a-fA-F]{6}$/.test(S.brand_color || '')) {
+      const root = document.documentElement.style;
+      root.setProperty('--yellow', S.brand_color);
+      root.setProperty('--yellow-dim', S.brand_color);
+      root.setProperty('--on-brand', textOn(S.brand_color));
+    }
+    if (S.logo_url) { $('#brandLogo').src = S.logo_url; }
+    $('#brandLogo').alt = `${S.store_name} logo`;
+    $('.logo').setAttribute('aria-label', `${S.store_name} home`);
+    const noun = S.product_noun || 'products';
+    $('#searchInput').placeholder = S.search_hint || `Search ${noun}…`;
+    $('#searchLabel').textContent = `Search ${noun}`;
+    $('#footAll').textContent = `All ${noun}`;
+    // Pages the shop switched off disappear everywhere, also on pages drawn later.
+    for (const f of ['finder', 'lab', 'videos']) document.body.classList.toggle(`no-${f}`, !featureOn(f));
     $('#brandName').textContent = S.store_name.toUpperCase();
     $('#brandTag').textContent = S.tagline;
     $('#footName').textContent = S.store_name;
