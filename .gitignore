@@ -5,3 +5,4 @@ data/NPI Products/
 .env
 scripts/.fastfill.so
 *.so
+data/secret.key

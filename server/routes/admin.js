@@ -669,10 +669,16 @@ const SETTING_RULES = {
   announcement: { max: 160 }, currency: { max: 6 }, timezone: { max: 40 },
   delivery_fee: { money: true }, free_delivery_over: { money: true },
   contact_email: { max: 120 }, contact_phone: { max: 30 }, contact_whatsapp: { max: 30 }, address: { max: 200, multiline: true },
-  bank_details: { max: 500, multiline: true }, about_text: { max: 3000, multiline: true }, allow_orders: { bool: true }
+  bank_details: { max: 500, multiline: true }, about_text: { max: 3000, multiline: true }, allow_orders: { bool: true },
+  // Look & brand (any shop can use the same website).
+  logo_url: { media: true }, brand_color: { color: true }, product_noun: { max: 30 }, search_hint: { max: 80 },
+  feature_finder: { bool: true }, feature_lab: { bool: true }, feature_videos: { bool: true }
 };
+// Never sent to the browser, even the owner's.
+const SECRET_SETTINGS = new Set(['retailos_key_enc']);
+const ownerSettings = () => Object.fromEntries(Object.entries(getSettings()).filter(([k]) => !SECRET_SETTINGS.has(k)));
 
-router.get('/settings', (req, res) => res.json({ settings: getSettings() }));
+router.get('/settings', (req, res) => res.json({ settings: ownerSettings() }));
 
 router.put('/settings', (req, res) => {
   const upd = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
@@ -683,6 +689,15 @@ router.put('/settings', (req, res) => {
       let v;
       if (rule.money) v = String(S.money(req.body, key, { label: key }));
       else if (rule.bool) v = S.bool(req.body, key) ? '1' : '0';
+      else if (rule.media) {
+        const raw = S.cleanText(req.body[key], { max: 500 });
+        v = /^\/img\/[A-Za-z0-9_-]+\.(?:webp|png|svg)$/.test(raw) ? raw : S.mediaUrl(raw);
+      }
+      else if (rule.color) {
+        v = S.str(req.body, key, { max: 7 });
+        if (v && !/^#[0-9a-fA-F]{6}$/.test(v)) throw Object.assign(new S.ValidationError('Pick a colour from the colour box.'), { field: key });
+        if (!v) v = DEFAULT_SETTINGS.brand_color;
+      }
       else v = S.str(req.body, key, rule);
       if (key === 'timezone') {
         try { new Intl.DateTimeFormat('en-US', { timeZone: v }); } catch { throw new S.ValidationError('Unknown timezone.'); }
@@ -694,7 +709,72 @@ router.put('/settings', (req, res) => {
     }
   });
   S.audit(req, 'settings_updated', 'settings', '', changed.join(','));
-  res.json({ settings: getSettings() });
+  res.json({ settings: ownerSettings() });
+});
+
+/* ============================================================
+   CONNECT RETAILOS (the shop's own billing and account system)
+   ============================================================ */
+const retailos = require('../retailos');
+
+function connectionInput(body) {
+  const url = S.str(body, 'url', { max: 200, required: true, label: 'Address' }).replace(/\/+$/, '');
+  if (!retailos.safeUrl(url)) throw Object.assign(new S.ValidationError('The address must start with https://'), { field: 'url' });
+  const shop = S.str(body, 'shop', { max: 32, required: true, label: 'Shop code' }).toLowerCase();
+  if (!/^[a-z0-9-]{2,32}$/.test(shop)) throw Object.assign(new S.ValidationError('The shop code has letters, numbers and dashes only.'), { field: 'shop' });
+  const key = S.str(body, 'key', { max: 80 });
+  if (key && !/^rtl_[A-Za-z0-9_-]{20,76}$/.test(key)) throw Object.assign(new S.ValidationError('The key starts with rtl_. Copy it again from RetailOS.'), { field: 'key' });
+  return { url, shop, key, syncPrices: S.bool(body, 'syncPrices') };
+}
+
+router.get('/retailos', (req, res) => res.json(retailos.status()));
+
+router.post('/retailos/test', limits.upload, async (req, res) => {
+  const input = connectionInput(req.body);
+  const key = input.key || (retailos.config().source === 'settings' ? retailos.config().key : '');
+  if (!key) throw Object.assign(new S.ValidationError('Paste the key from RetailOS.'), { field: 'key' });
+  res.json(await retailos.testConnection({ url: input.url, key }));
+});
+
+router.put('/retailos', async (req, res) => {
+  if (retailos.config().source === 'env') return res.status(409).json({ error: 'This connection is set by your technician in the server settings.' });
+  const input = connectionInput(req.body);
+  if (!input.key && !retailos.config().key) throw Object.assign(new S.ValidationError('Paste the key from RetailOS.'), { field: 'key' });
+  const test = await retailos.testConnection({ url: input.url, key: input.key || retailos.config().key });
+  if (!test.ok) return res.status(400).json({ error: test.problem });
+  retailos.saveConnection(input);
+  S.audit(req, 'retailos_connected', 'settings', '', input.url);
+  retailos.runOnce({ fullSync: true }).catch(() => {});
+  res.json({ ...retailos.status(), test });
+});
+
+router.post('/retailos/sync', async (req, res) => {
+  if (!retailos.enabled()) return res.status(409).json({ error: 'RetailOS is not connected.' });
+  await retailos.runOnce({ fullSync: true });
+  res.json(retailos.status());
+});
+
+router.delete('/retailos', (req, res) => {
+  if (retailos.config().source === 'env') return res.status(409).json({ error: 'This connection is set by your technician in the server settings.' });
+  retailos.disconnect();
+  S.audit(req, 'retailos_disconnected', 'settings');
+  res.json(retailos.status());
+});
+
+/* ============================================================
+   SEARCH (top bar): products, orders and customers at once
+   ============================================================ */
+router.get('/search', (req, res) => {
+  const q = S.cleanText(req.query.q, { max: 60 }).toLowerCase();
+  if (q.length < 2) return res.json({ products: [], orders: [], customers: [] });
+  const like = `%${q.replace(/[%_\\]/g, '')}%`;
+  const products = db.prepare(`SELECT id, name, sku, stock, price FROM products WHERE deleted_at IS NULL
+                               AND (lower(name) LIKE ? OR lower(sku) LIKE ?) ORDER BY name LIMIT 6`).all(like, like);
+  const orders = db.prepare(`SELECT code, customer_name AS name, phone, status, total FROM orders
+                             WHERE lower(code) LIKE ? OR lower(customer_name) LIKE ? OR phone LIKE ? ORDER BY created_at DESC LIMIT 6`).all(like, like, like);
+  const customers = db.prepare(`SELECT id, name, email, phone FROM users WHERE role = 'customer'
+                                AND (lower(name) LIKE ? OR lower(email) LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 6`).all(like, like, like);
+  res.json({ products, orders, customers });
 });
 
 /* ============================================================

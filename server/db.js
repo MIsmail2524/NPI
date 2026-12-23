@@ -233,7 +233,15 @@ const DEFAULT_SETTINGS = {
   address: 'Lahore, Pakistan',
   bank_details: 'Bank: —\nAccount title: NPI Global Trading\nIBAN: —',
   about_text: 'We built our catalog on a simple idea: precision tools and rugged tools shouldn\'t be separate categories. NPI Global Trading sources and distributes hand tools engineered for accuracy and job-site abuse alike — so contractors, maintenance buyers and retailers get one supplier for both ends of the shelf.',
-  allow_orders: '1'
+  allow_orders: '1',
+  // Look & brand
+  logo_url: '/img/npi-logo.webp',
+  brand_color: '#FFC72C',
+  product_noun: 'tools',
+  search_hint: 'Search tools, e.g. wrench, 25ft…',
+  feature_finder: '1',
+  feature_lab: '1',
+  feature_videos: '1'
 };
 
 function getSettings() {
