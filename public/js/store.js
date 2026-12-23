@@ -585,8 +585,10 @@
           <div class="lab-side"><h3 id="homeSimTitle"></h3><p class="lesson" id="homeSimLesson"></p><a class="btn btn-primary btn-block" href="/lab" data-link>Open the full Tool Lab →</a></div></div>
       </div></section>
       <section class="section reveal"><div class="wrap">
-        <div class="section-head"><div><div class="eyebrow">Most popular</div><h2>Trusted on the job.</h2></div><a class="btn btn-dark" href="/shop?sort=popular" data-link>See all →</a></div>
-        <div class="grid" id="popularGrid">${Array.from({ length: 4 }, () => html`<div class="skel skel-card"></div>`)}</div>
+        <div class="section-head"><div><div class="eyebrow">Most popular</div><h2>Trusted on the job.</h2></div>
+          <div class="rail-arrows"><button type="button" class="rail-btn" data-rail="-1" aria-label="Scroll left">‹</button><button type="button" class="rail-btn" data-rail="1" aria-label="Scroll right">›</button><a class="btn btn-dark" href="/shop?sort=popular" data-link>See all →</a></div></div>
+        <div class="seg rail-tabs" id="popTabs" role="tablist" aria-label="Popular in"></div>
+        <div class="rail" id="popularGrid" tabindex="0" aria-label="Popular products, scroll sideways">${Array.from({ length: 4 }, () => html`<div class="skel skel-card"></div>`)}</div>
       </div></section>
       <div id="recentWrap"></div>
       <section class="section section-dark reveal"><div class="wrap">
@@ -701,8 +703,32 @@
       const lanes = [...byCat.values()];
       for (let r = 0; pop.length < 8 && lanes.some((l) => l[r]); r++) for (const l of lanes) { if (l[r] && pop.length < 8) pop.push(l[r]); }
     }
-    mount($('#popularGrid'), html`${pop.slice(0, 8).map(productCard)}`);
-    wire($('#popularGrid'));
+    // Popular, as a sideways rail with a tab per category.
+    const railCats = [...new Map(all.products.filter((p) => p.category).map((p) => [p.category.id, p.category])).values()].slice(0, 6);
+    const drawRail = (catId) => {
+      const list = catId ? all.products.filter((p) => p.category?.id === catId && p.stock.status !== 'out').sort((a, b) => b.sold - a.sold).slice(0, 10) : pop.slice(0, 10);
+      const rail = $('#popularGrid'); if (!rail) return;
+      morph(() => { mount(rail, html`${list.map(productCard)}`); rail.scrollLeft = 0; wire(rail); });
+    };
+    mount($('#popTabs'), html`<button type="button" role="tab" data-rc="" aria-selected="true">All</button>${railCats.map((c) => html`<button type="button" role="tab" data-rc="${c.id}" aria-selected="false">${c.name}</button>`)}`);
+    $('#popTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-rc]'); if (!b) return;
+      $$('[data-rc]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+      drawRail(b.dataset.rc ? Number(b.dataset.rc) : 0);
+    });
+    $$('[data-rail]', app).forEach((b) => b.addEventListener('click', () => {
+      const rail = $('#popularGrid');
+      rail.scrollBy({ left: Number(b.dataset.rail) * rail.clientWidth * 0.8, behavior: NPI.prefersReducedMotion() ? 'auto' : 'smooth' });
+    }));
+    // Drag with the mouse to scroll, like on a phone.
+    const railEl = $('#popularGrid');
+    let dragX = null; let startLeft = 0; let moved = false;
+    railEl.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') return; dragX = e.clientX; startLeft = railEl.scrollLeft; moved = false; });
+    railEl.addEventListener('pointermove', (e) => { if (dragX === null) return; const dx = e.clientX - dragX; if (Math.abs(dx) > 5) { moved = true; railEl.classList.add('dragging'); } railEl.scrollLeft = startLeft - dx; });
+    const endDrag = () => { dragX = null; railEl.classList.remove('dragging'); };
+    railEl.addEventListener('pointerup', endDrag); railEl.addEventListener('pointerleave', endDrag);
+    railEl.addEventListener('click', (e) => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+    drawRail(0);
 
     const recent = state.recent.map((id) => all.products.find((p) => p.id === id)).filter(Boolean).slice(0, 4);
     if (recent.length) {
@@ -963,10 +989,49 @@
           <div class="center"><div class="countdown-label">Starts in</div><div class="cd-big" data-countdown="${nx.startsInSec}" data-done="LIVE!"></div></div></div>
         ${previews(nx).length ? html`<br><div class="grid">${previews(nx).slice(0, 8).map(productCard)}</div>` : ''}<br>`)}</div></section>` : ''}
       <section class="section"><div class="wrap">
-        <div class="section-head"><div><div class="eyebrow">Price drops</div><h2>Everything on sale.</h2></div></div>
-        ${onSale.length ? html`<div class="grid">${onSale.map(productCard)}</div>`
+        <div class="section-head"><div><div class="eyebrow">Price drops</div><h2>Everything on sale.</h2></div>
+          ${onSale.length ? html`<p class="deal-total">Up to <b>${Math.max(...onSale.map((p) => p.pricing.savePercent))}% off</b> · ${onSale.length} ${noun()} on sale</p>` : ''}</div>
+        ${onSale.length ? html`<div class="deal-tools">
+            <div class="seg" role="tablist" aria-label="Show deals">
+              <button type="button" role="tab" data-dv="all" aria-selected="true">All</button>
+              <button type="button" role="tab" data-dv="ending" aria-selected="false">⏱ Ending soon</button>
+              <button type="button" role="tab" data-dv="instock" aria-selected="false">In stock</button>
+            </div>
+            <label class="deal-min">At least <b id="dMinTxt">0%</b> off <input type="range" id="dMin" min="0" max="${Math.max(...onSale.map((p) => p.pricing.savePercent))}" step="5" value="0" aria-label="Lowest discount"></label>
+            <label><span class="sr-only">Sort deals</span><select class="select" id="dSort"><option value="discount">Biggest discount</option><option value="saving">Biggest saving in Rs</option><option value="price">Lowest price</option><option value="ending">Ending soonest</option></select></label>
+          </div>
+          <p class="muted" id="dCount" aria-live="polite"></p>
+          <div class="grid" id="dealGrid"></div>`
           : html`<div class="empty"><div class="no-photo">🏷</div><h3>No discounts right now</h3><p class="muted">New deals drop every week. Check back soon!</p><a class="btn btn-primary" href="/shop" data-link>Browse all ${noun()}</a></div>`}
       </div></section>`);
+    if (!onSale.length) return;
+    const d = { view: 'all', min: 0, sort: 'discount' };
+    const saving = (p) => p.pricing.list - p.pricing.price;
+    const ends = (p) => p.pricing.endsInSec ?? Infinity;
+    const drawDeals = () => {
+      let list = onSale.filter((p) => p.pricing.savePercent >= d.min);
+      if (d.view === 'ending') list = list.filter((p) => ends(p) < 48 * 3600);
+      if (d.view === 'instock') list = list.filter((p) => p.stock.status !== 'out');
+      const by = { discount: (a, b) => b.pricing.savePercent - a.pricing.savePercent, saving: (a, b) => saving(b) - saving(a),
+        price: (a, b) => a.pricing.price - b.pricing.price, ending: (a, b) => ends(a) - ends(b) }[d.sort];
+      list.sort(by);
+      $('#dCount').textContent = `${list.length} deal${list.length === 1 ? '' : 's'} · you save up to ${money(Math.max(0, ...list.map(saving)))} on one item`;
+      morph(() => {
+        mount($('#dealGrid'), list.length ? html`${list.map(productCard)}` : html`<div class="empty"><h3>No deals match</h3><p class="muted">Lower the discount or show all deals.</p></div>`);
+        // Deals ending within an hour pulse, so they are hard to miss.
+        $$('#dealGrid .card', app).forEach((c) => {
+          const p = productIndex.get(Number(c.dataset.id));
+          if (p && ends(p) < 3600) c.classList.add('ending-now');
+        });
+        wire($('#dealGrid'));
+      });
+    };
+    $$('[data-dv]', app).forEach((b) => b.addEventListener('click', () => {
+      d.view = b.dataset.dv; $$('[data-dv]', app).forEach((x) => x.setAttribute('aria-selected', String(x === b))); drawDeals();
+    }));
+    $('#dMin').addEventListener('input', (e) => { d.min = Number(e.target.value); $('#dMinTxt').textContent = `${d.min}%`; drawDeals(); });
+    $('#dSort').addEventListener('change', (e) => { d.sort = e.target.value; drawDeals(); });
+    drawDeals();
   });
 
   /* ---------------- TOOL FINDER: job → questions → matched products ---------------- */
@@ -1009,6 +1074,30 @@
     }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score || a.p.pricing.price - b.p.pricing.price);
   }
 
+  /** Side-by-side table of matches: price, stock, rating, why it fits, and specs. */
+  function openCompare(rows, TAGS) {
+    const specNames = [...new Set(rows.flatMap((r) => (r.p.specs || []).map((x) => x.label)))].slice(0, 8);
+    const dlg = document.createElement('dialog');
+    dlg.className = 'compare';
+    dlg.setAttribute('aria-label', 'Compare products');
+    const cheapest = Math.min(...rows.map((r) => r.p.pricing.price));
+    mount(dlg, html`<div class="cmp-head"><h3>Compare</h3><button type="button" class="lb-btn dark" data-close aria-label="Close">✕</button></div>
+      <div class="cmp-wrap"><table class="cmp">
+        <tr><th></th>${rows.map((r, i) => html`<th>${i === 0 ? html`<span class="badge badge-hot">🏆 Best match</span>` : ''}<div class="cmp-img">${photo(r.p.images[0], '')}</div><a href="/product/${r.p.slug}" data-link>${r.p.name}</a></th>`)}</tr>
+        <tr><td>Price</td>${rows.map((r) => html`<td class="mono ${r.p.pricing.price === cheapest ? 'cmp-win' : ''}">${money(r.p.pricing.price)}${r.p.pricing.onSale ? html` <small>−${r.p.pricing.savePercent}%</small>` : ''}</td>`)}</tr>
+        <tr><td>Stock</td>${rows.map((r) => html`<td>${r.p.stock.status === 'out' ? '✕ Sold out' : r.p.stock.status === 'low' ? `Only ${r.p.stock.left} left` : '✓ In stock'}</td>`)}</tr>
+        <tr><td>Rating</td>${rows.map((r) => html`<td>${r.p.rating.count ? html`${stars(r.p.rating.avg)} (${r.p.rating.count})` : html`<span class="muted">No reviews yet</span>`}</td>`)}</tr>
+        <tr><td>Good for</td>${rows.map((r) => html`<td>${r.why.slice(0, 3).map((t) => html`<div>✓ ${TAGS[t] || t}</div>`)}</td>`)}</tr>
+        ${specNames.map((name) => html`<tr><td>${name}</td>${rows.map((r) => html`<td>${(r.p.specs || []).find((x) => x.label === name)?.value || html`<span class="muted">—</span>`}</td>`)}</tr>`)}
+        <tr><td></td>${rows.map((r) => html`<td>${r.p.stock.status === 'out' ? '' : html`<button class="btn btn-primary btn-sm" type="button" data-add="${r.p.id}">Add to cart</button>`}</td>`)}</tr>
+      </table></div>`);
+    document.body.append(dlg);
+    dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]') || e.target.closest('a[href]')) dlg.close(); });
+    dlg.addEventListener('close', () => dlg.remove());
+    state.cleanup.push(() => { if (dlg.open) dlg.close(); });
+    dlg.showModal();
+  }
+
   route(/^\/finder$/, async (app, _m, query) => {
     if (!featureOn('finder')) { go('/shop', { replace: true }); return; }
     setTitle('Tool Finder'); scrollTop();
@@ -1016,9 +1105,12 @@
     remember(products);
     const TAGS = state.store.tags || {};
     let job = JOBS.find((j) => j.key === query.get('job')) || null;
-    let step = 0; let answers = []; let destroySim = null;
+    let step = 0; let answers = []; let destroySim = null; let finderKeys = null;
+    const onKeys = (e) => finderKeys?.(e);
+    document.addEventListener('keydown', onKeys);
+    state.cleanup.push(() => document.removeEventListener('keydown', onKeys));
     const draw = () => {
-      destroySim?.(); destroySim = null;
+      destroySim?.(); destroySim = null; finderKeys = null;
       if (!job) {
         mount(app, html`<section class="finder-hero"><div class="wrap">
           <div class="eyebrow">Tool Finder</div><h1>What are you working on?</h1>
@@ -1033,24 +1125,39 @@
         mount(app, html`<section class="finder-hero"><div class="wrap finder-layout">
           <div class="finder-q">
             <button class="link-btn" type="button" id="fBack">← ${step ? 'Back' : 'All jobs'}</button>
-            <div class="finder-steps">${job.q.map((_, i) => html`<span class="${i < step ? 'done' : i === step ? 'now' : ''}"></span>`)}<span></span></div>
+            <div class="finder-steps" role="progressbar" aria-valuemin="0" aria-valuemax="${job.q.length}" aria-valuenow="${step}" aria-label="Questions answered">${job.q.map((_, i) => html`<span class="${i < step ? 'done' : i === step ? 'now' : ''}"></span>`)}<span></span></div>
             <div class="eyebrow">${job.icon} ${job.title} · question ${step + 1} of ${job.q.length}</div>
             <h2>${q.text}</h2>
             ${q.slider ? html`<div class="finder-slider"><output id="fOut">${q.slider.start} ${q.slider.unit}</output>
                 <input type="range" id="fRange" min="${q.slider.min}" max="${q.slider.max}" step="${q.slider.step}" value="${q.slider.start}" aria-label="${q.text}">
                 <div class="fs-scale"><span>${q.slider.min} ${q.slider.unit}</span><span>${q.slider.max} ${q.slider.unit}</span></div>
                 <button class="btn btn-primary btn-lg" type="button" id="fNext">Next →</button></div>`
-              : html`<div class="finder-opts">${q.opts.map(([label], i) => html`<button class="finder-opt" type="button" data-opt="${i}">${label}</button>`)}</div>`}
+              : html`<div class="finder-opts">${q.opts.map(([label], i) => html`<button class="finder-opt" type="button" data-opt="${i}"><kbd>${i + 1}</kbd>${label}</button>`)}</div>
+                <p class="muted small finder-keys">Tip: press 1–${q.opts.length} on the keyboard.</p>`}
           </div>
           ${job.sim ? html`<div class="finder-sim"><div class="eyebrow">Try it while you decide</div><div id="fSim"></div></div>` : ''}
         </div></section>`);
         if (job.sim && (typeof NPI_SIMS !== 'undefined')) destroySim = NPI_SIMS.mount($('#fSim'), job.sim);
-        $('#fBack').addEventListener('click', () => { if (step) { step--; answers.pop(); } else { job = null; history.replaceState({}, '', '/finder'); } draw(); });
-        $$('[data-opt]', app).forEach((b) => b.addEventListener('click', () => { answers.push(q.opts[Number(b.dataset.opt)][1]); step++; draw(); }));
+        $('#fBack').addEventListener('click', () => { if (step) { step--; answers.pop(); } else { job = null; history.replaceState({}, '', '/finder'); } morph(draw); });
+        // The chosen answer lights up for a moment, then the next question slides in.
+        const choose = (i) => {
+          const b = $(`[data-opt="${i}"]`, app); if (!b || b.disabled) return;
+          $$('[data-opt]', app).forEach((x) => { x.disabled = true; });
+          b.classList.add('chosen');
+          setTimeout(() => { answers.push(q.opts[i][1]); step++; morph(draw); }, NPI.prefersReducedMotion() ? 0 : 220);
+        };
+        $$('[data-opt]', app).forEach((b) => b.addEventListener('click', () => choose(Number(b.dataset.opt))));
+        $('[data-opt]', app)?.focus({ preventScroll: true });
+        finderKeys = (e) => {
+          if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
+          const n = Number(e.key);
+          if (n >= 1 && n <= q.opts.length) choose(n - 1);
+          if (e.key === 'Backspace' || e.key === 'ArrowLeft') $('#fBack')?.click();
+        };
         if (q.slider) {
           const r = $('#fRange');
           r.addEventListener('input', () => { $('#fOut').textContent = `${r.value} ${q.slider.unit}`; });
-          $('#fNext').addEventListener('click', () => { answers.push(q.slider.map(Number(r.value))); step++; draw(); });
+          $('#fNext').addEventListener('click', () => { answers.push(q.slider.map(Number(r.value))); step++; morph(draw); });
         }
         return;
       }
@@ -1075,8 +1182,10 @@
         ${kit.length > 1 ? html`<div class="finder-kit"><div><div class="eyebrow">Complete the job</div><h3>Your ${job.title.toLowerCase()} kit</h3>
             <div class="kit-items">${kit.map((p) => html`<span class="kit-item">${photo(p.images[0], p.name)}<small>${p.name}</small></span>`)}</div></div>
             <div class="kit-buy"><span class="price">${money(kitTotal)}</span><button class="btn btn-primary btn-lg" type="button" id="kitAdd">Add all ${kit.length} to cart</button></div></div>` : ''}
-        ${alts.length ? html`<div class="section-head"><div><div class="eyebrow">Also a good fit</div><h2>Alternatives.</h2></div></div><div class="grid">${alts.map((r) => productCard(r.p))}</div>` : ''}
+        ${alts.length ? html`<div class="section-head"><div><div class="eyebrow">Also a good fit</div><h2>Alternatives.</h2></div>
+            <button class="btn btn-dark" type="button" id="fCompare">⇄ Compare side by side</button></div><div class="grid">${alts.map((r) => productCard(r.p))}</div>` : ''}
       </div></section>`);
+      $('#fCompare')?.addEventListener('click', () => openCompare([best, ...alts].filter(Boolean).slice(0, 4), TAGS));
       $('#fRestart').addEventListener('click', () => { job = null; step = 0; answers = []; history.replaceState({}, '', '/finder'); draw(); });
       $('#kitAdd')?.addEventListener('click', (e) => { kit.forEach((p) => addToCart(p, 1, e.currentTarget)); });
       wire(app);
@@ -2180,11 +2289,30 @@
           <div class="field"><label for="cCompany">Company (optional)</label><input id="cCompany" name="company" maxlength="120"></div></div>
           <div class="field-row"><div class="field"><label for="cEmail">Email</label><input id="cEmail" name="email" type="email" required maxlength="254" value="${state.user?.email || ''}"></div>
           <div class="field"><label for="cPhone">Phone</label><input id="cPhone" name="phone" maxlength="30" inputmode="tel"></div></div>
-          <div class="field"><label for="cBody">What do you need?</label><textarea id="cBody" name="body" required maxlength="3000" placeholder="e.g. 50 × 25ft tape measures, 20 × claw hammers, delivered to Lahore"></textarea></div>
+          <div class="field"><span class="label">What is it about?</span><div class="seg" id="cTopics">
+            ${[['Trade quote', 'Please quote for:\n- \nQuantity: \nDeliver to: '], ['Bulk order', 'I want to order in bulk:\n- \nNeeded by: '], ['Product question', 'Question about: \n'], ['Delivery', 'About my delivery (order number): ']].map(([t]) => html`<button type="button" data-topic="${t}" aria-pressed="false">${t}</button>`)}</div></div>
+          <div class="field"><label for="cBody">What do you need?</label><textarea id="cBody" name="body" required maxlength="3000" placeholder="e.g. 50 × 25ft tape measures, 20 × claw hammers, delivered to Lahore"></textarea><span class="field-msg" id="cCount">0 / 3000</span></div>
           <div class="hp" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
           <button class="btn btn-primary btn-lg btn-block" type="submit">Send enquiry</button>
+          ${wa ? html`<button class="btn btn-ghost-dark btn-block" type="button" id="cWa">💬 Send on WhatsApp instead</button>` : ''}
         </form>
       </div></section>`);
+    const TOPICS = { 'Trade quote': 'Please quote for:\n- \nQuantity: \nDeliver to: ', 'Bulk order': 'I want to order in bulk:\n- \nNeeded by: ', 'Product question': 'Question about: \n', Delivery: 'About my delivery (order number): ' };
+    const body = $('#cBody');
+    const count = () => { $('#cCount').textContent = `${body.value.length} / 3000`; };
+    body.addEventListener('input', count);
+    $('#cTopics').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-topic]'); if (!b) return;
+      $$('[data-topic]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      if (!body.value.trim() || Object.values(TOPICS).some((t) => body.value.startsWith(t.split('\n')[0]))) body.value = TOPICS[b.dataset.topic];
+      body.focus(); body.setSelectionRange(body.value.indexOf('\n') > 0 ? body.value.indexOf('\n') : body.value.length, body.value.indexOf('\n') > 0 ? body.value.indexOf('\n') : body.value.length);
+      count();
+    });
+    $('#cWa')?.addEventListener('click', () => {
+      const d = NPI.formData($('#contactForm'));
+      const text = [d.body, '', d.name, d.company, d.phone].filter((x) => x !== undefined).join('\n').trim();
+      window.open(`https://wa.me/${wa}?text=${encodeURIComponent(text || 'Assalam o Alaikum')}`, '_blank', 'noopener');
+    });
     $('#contactForm').addEventListener('submit', async (e) => {
       e.preventDefault(); const f = e.currentTarget; const btn = $('button[type=submit]', f);
       NPI.busy(btn, true);
