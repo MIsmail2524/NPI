@@ -259,7 +259,22 @@ let timer = null;
 let lastCatalog = 0;
 const state = { lastRunAt: null, lastError: '' };
 
+// One run at a time: an order placed while a run is busy waits for the next
+// run (started straight after), so an order is never sent twice at once.
+let running = null;
+let rerun = false;
 async function runOnce(opts = {}) {
+  if (running) {
+    rerun = true;
+    if (opts.fullSync) lastCatalog = 0;
+    return running;
+  }
+  running = runInner(opts).finally(() => { running = null; });
+  await running;
+  if (rerun) { rerun = false; await runOnce(); }
+}
+
+async function runInner(opts = {}) {
   if (!enabled()) return;
   const now = opts.now || Date.now();
   if (opts.fullSync) lastCatalog = 0;
