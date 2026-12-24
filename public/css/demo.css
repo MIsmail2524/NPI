@@ -8,11 +8,13 @@
 .demo-hud { position: absolute; inset: 0; pointer-events: none; }
 .demo-chip { position: absolute; top: 3.2%; left: 2.4%; font-family: 'JetBrains Mono', monospace; font-size: clamp(9px, 1.2vw, 13px); font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
   background: rgba(21,23,26,.8); color: #FFC72C; padding: 4px 9px; border-radius: 3px; border: 1px solid rgba(255,199,44,.35); }
-.demo-cap { position: absolute; left: 50%; bottom: 5%; transform: translateX(-50%); max-width: 86%; text-align: center; font-family: 'Barlow', sans-serif; font-weight: 600;
-  font-size: clamp(12px, 2vw, 22px); line-height: 1.3; background: rgba(10,11,12,.78); padding: .35em .9em; border-radius: 6px; text-shadow: 0 1px 2px #000; }
+/* Lower-third caption: left-aligned bar with an accent edge, clear of the product. */
+.demo-cap { position: absolute; left: 3%; bottom: 6%; max-width: 62%; text-align: left; font-family: 'Barlow', sans-serif; font-weight: 600;
+  font-size: clamp(11px, 1.7vw, 20px); line-height: 1.3; color: #fff; background: linear-gradient(90deg, rgba(10,11,12,.86), rgba(10,11,12,.55)); padding: .4em .9em .4em .8em;
+  border-left: 4px solid var(--yellow, #FFC72C); border-radius: 2px 8px 8px 2px; backdrop-filter: blur(3px); }
 .demo-cap:empty { display: none; }
 .demo-cap.in { animation: capIn .45s cubic-bezier(.2,.8,.2,1); }
-@keyframes capIn { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@keyframes capIn { from { opacity: 0; transform: translateX(-14px); clip-path: inset(0 100% 0 0); } to { opacity: 1; transform: none; clip-path: inset(0 0 0 0); } }
 .demo-controls { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: #15171A; border-top: 1px solid rgba(255,255,255,.08); }
 .demo-controls button { background: #2a2e33; color: #fff; border: 1px solid rgba(255,255,255,.12); border-radius: 6px; height: 36px; min-width: 40px; font-size: 15px; cursor: pointer; }
 .demo-controls button:hover { border-color: #FFC72C; }

@@ -171,7 +171,11 @@ const NPI_DEMO = (() => {
     <radialGradient id="${id}-glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FFC72C" stop-opacity=".55"/><stop offset="1" stop-color="#FFC72C" stop-opacity="0"/></radialGradient>
     <radialGradient id="${id}-spark" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff7c2"/><stop offset=".4" stop-color="#ffb02e"/><stop offset="1" stop-color="#ff5a00" stop-opacity="0"/></radialGradient>
     <linearGradient id="${id}-floor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2f34"/><stop offset="1" stop-color="#16181b"/></linearGradient>
-    <filter id="${id}-ds" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#000" flood-opacity=".55"/></filter>
+    <filter id="${id}-ds" x="-15%" y="-15%" width="130%" height="135%"><feDropShadow dx="0" dy="14" stdDeviation="9" flood-color="#000" flood-opacity=".5"/></filter>
+    <radialGradient id="${id}-vig" cx=".5" cy=".48" r=".75"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".62"/></radialGradient>
+    <radialGradient id="${id}-key" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff6dc" stop-opacity=".22"/><stop offset="1" stop-color="#fff6dc" stop-opacity="0"/></radialGradient>
+    <linearGradient id="${id}-wipe" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <pattern id="${id}-peg" width="56" height="56" patternUnits="userSpaceOnUse"><circle cx="28" cy="28" r="4" fill="#000" opacity=".28"/><circle cx="27" cy="27" r="4" fill="#fff" opacity=".03"/></pattern>
     <filter id="${id}-blur"><feGaussianBlur stdDeviation="6"/></filter>
     <filter id="${id}-mblur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3 0"/></filter>`;
   }
@@ -1226,8 +1230,19 @@ const NPI_DEMO = (() => {
     stage.append(svg);
     el('defs', {}, svg).innerHTML = defsMarkup(id);
     el('rect', { x: 0, y: 0, width: W, height: H, fill: `url(#${id}-spot)` }, svg);
+    // Workshop backdrop: pegboard wall, a soft key light that drifts, a floor line.
+    const backdrop = el('g', { class: 'demo-backdrop' }, svg);
+    el('rect', { x: 0, y: 0, width: W, height: H * 0.78, fill: `url(#${id}-peg)` }, backdrop);
+    el('rect', { x: 0, y: H * 0.78, width: W, height: H * 0.22, fill: `url(#${id}-floor)`, opacity: 0.9 }, backdrop);
+    el('rect', { x: 0, y: H * 0.78 - 1, width: W, height: 2, fill: '#fff', opacity: 0.06 }, backdrop);
+    const keyLight = el('ellipse', { cx: 800, cy: 420, rx: 620, ry: 420, fill: `url(#${id}-key)` }, backdrop);
     const cam = el('g', {}, svg);
+    // Dust floating in the light, then a vignette: depth without busy detail.
+    const dust = el('g', { class: 'demo-dust', opacity: 0.55 }, svg);
+    const motes = Array.from({ length: mode === 'preview' ? 10 : 22 }, (_, i) => el('circle', { r: 1.5 + rnd(i) * 2.5, fill: '#fff8e1', opacity: 0.15 + rnd(i + 9) * 0.35 }, dust));
+    el('rect', { x: 0, y: 0, width: W, height: H, fill: `url(#${id}-vig)`, 'pointer-events': 'none' }, svg);
     const overlay = el('g', { class: 'demo-ov' }, svg);
+    const wipe = el('rect', { x: -700, y: -100, width: 520, height: H + 200, fill: `url(#${id}-wipe)`, transform: 'skewX(-18)', opacity: 0 }, svg);
     const hud = document.createElement('div'); hud.className = 'demo-hud'; stage.append(hud);
     hud.innerHTML = '<div class="demo-chip"></div><div class="demo-cap"></div>';
     const chip = hud.querySelector('.demo-chip'); const cap = hud.querySelector('.demo-cap');
@@ -1245,18 +1260,18 @@ const NPI_DEMO = (() => {
       const a = Actor(g, actorImg, 640); a.g.setAttribute('filter', `url(#${id}-ds)`);
       const sweep = el('rect', { x: -300, y: 0, width: 160, height: 900, fill: '#fff', opacity: 0.08, transform: 'skewX(-20)' }, g);
       chapters.push({
-        name: 'intro', label: product.category?.name || 'NPI Global', dur: 3.2, g,
-        captions: [[0, product.name]],
+        name: 'intro', label: product.category?.name || 'Product', dur: 3.6, g,
+        captions: [],
         render(t) {
           const k = backOut(seg(t, 0, 1.1));
-          a.set({ x: lerp(800, 560, ease(seg(t, 1.6, 3.0))), y: 430 + (1 - k) * 200, r: (1 - k) * -14 + Math.sin(t * 1.5) * 2, s: 0.85 + 0.15 * k, o: seg(t, 0, 0.4) });
+          a.set({ x: lerp(800, 470, ease(seg(t, 1.2, 2.2))), y: 430 + (1 - k) * 200, r: (1 - k) * -14 + Math.sin(t * 1.5) * 2, s: (0.85 + 0.15 * k) * lerp(1, 0.88, ease(seg(t, 1.2, 2.2))), o: seg(t, 0, 0.4) });
           sweep.setAttribute('x', lerp(-300, 2000, seg(t, 0.6, 2.2)));
         },
         overlay(t) {
-          return `<g opacity="${seg(t, 1.7, 2.3)}" transform="translate(${lerp(1060, 1000, easeOut(seg(t, 1.7, 2.6)))} 0)">
+          return `<g opacity="${seg(t, 1.9, 2.5)}" transform="translate(${lerp(1000, 940, easeOut(seg(t, 1.9, 2.8)))} 0)">
             <text x="0" y="330" font-family="Barlow Condensed, sans-serif" font-size="30" font-weight="700" fill="#7AB51D" letter-spacing="4">${esc((product.category?.name || '').toUpperCase())}</text>
-            ${wrapText(product.name, 18).map((ln, i) => `<text x="0" y="${400 + i * 66}" font-family="Archivo Black, sans-serif" font-size="58" fill="#fff">${esc(ln.toUpperCase())}</text>`).join('')}
-            <text x="0" y="${430 + wrapText(product.name, 18).length * 66}" font-family="JetBrains Mono, monospace" font-size="44" font-weight="700" fill="#FFC72C">${esc(NPI.money(product.pricing.price))}</text></g>`;
+            ${wrapText(product.name, 14).slice(0, 4).map((ln, i) => `<text x="0" y="${400 + i * 62}" font-family="Archivo Black, sans-serif" font-size="52" fill="#fff">${esc(ln.toUpperCase())}</text>`).join('')}
+            <text x="0" y="${430 + Math.min(4, wrapText(product.name, 14).length) * 62}" font-family="JetBrains Mono, monospace" font-size="44" font-weight="700" fill="#FFC72C">${esc(NPI.money(product.pricing.price))}</text></g>`;
         }
       });
     }
@@ -1316,7 +1331,7 @@ const NPI_DEMO = (() => {
       const uses = (product.uses || []).slice(0, 4);
       chapters.push({
         name: 'uses', label: 'Made for', dur: Math.max(3, 1.2 + uses.length * 0.7), g,
-        captions: [[0, 'Made for']],
+        captions: [],
         render(t) { a.set({ x: 430, y: 450, r: Math.sin(t) * 3, o: 1 }); },
         overlay(t) {
           return `<text x="760" y="250" font-family="Barlow Condensed, sans-serif" font-size="34" font-weight="700" fill="#7AB51D" letter-spacing="4" opacity="${seg(t, 0, 0.4)}">MADE FOR</text>
@@ -1355,7 +1370,7 @@ const NPI_DEMO = (() => {
       controls.querySelectorAll('.dc-mark').forEach((m) => { m.style.left = `${(Number(m.dataset.at) / total) * 100}%`; });
     }
 
-    let t = 0; let playing = false; let raf = 0; let last = 0; let current = null; let destroyed = false;
+    let t = 0; let playing = false; let raf = 0; let last = 0; let current = null; let destroyed = false; let lastOverlay = null;
     const loop = mode === 'preview';
     function chapterAt(time) { return chapters.find((ch) => time >= ch.start && time < ch.start + ch.dur) || chapters[chapters.length - 1]; }
     function render(time, prev = null) {
@@ -1363,8 +1378,25 @@ const NPI_DEMO = (() => {
       if (ch !== current) { chapters.forEach((c2) => { c2.g.style.display = c2 === ch ? '' : 'none'; }); current = ch; }
       ch.render(lt);
       const camv = ch.camera ? ch.camera(lt) : null;
-      cam.setAttribute('transform', camv ? `translate(800 450) scale(${camv.z}) translate(${-camv.x} ${-camv.y})` : '');
-      overlay.innerHTML = ch.overlay ? ch.overlay(lt) : '';
+      // A slow, steady camera drift keeps every shot alive (like a slider rig).
+      const dx = Math.sin(time * 0.35) * 14; const dy = Math.cos(time * 0.27) * 8; const dz = 1 + Math.sin(time * 0.2) * 0.012;
+      cam.setAttribute('transform', camv
+        ? `translate(800 450) scale(${(camv.z * dz).toFixed(4)}) translate(${(-camv.x + dx / camv.z).toFixed(2)} ${(-camv.y + dy / camv.z).toFixed(2)})`
+        : `translate(800 450) scale(${dz.toFixed(4)}) translate(${(-800 + dx).toFixed(2)} ${(-450 + dy).toFixed(2)})`);
+      keyLight.setAttribute('cx', (800 + Math.sin(time * 0.4) * 120).toFixed(1));
+      motes.forEach((m, i) => {
+        const sp = 18 + rnd(i + 3) * 26;
+        m.setAttribute('cx', ((rnd(i) * W + time * sp * (rnd(i + 5) > 0.5 ? 1 : -1)) % W + W) % W);
+        m.setAttribute('cy', ((rnd(i + 1) * H - time * sp * 0.6) % H + H) % H);
+      });
+      // A light sweep crosses the frame as each chapter begins.
+      const w = lt < 0.5 && ch.start > 0 ? lt / 0.5 : null;
+      wipe.setAttribute('opacity', w === null ? '0' : String((Math.sin(w * Math.PI) * 0.9).toFixed(2)));
+      if (w !== null) wipe.setAttribute('x', String(Math.round(lerp(-700, 1900, easeOut(w)))));
+      // Rebuilding the text layer is the costly part: only when it changes,
+      // with numbers rounded so still frames reuse the last one.
+      const ov = ch.overlay ? ch.overlay(lt).replace(/(\d+\.\d{2})\d+/g, '$1') : '';
+      if (ov !== lastOverlay) { overlay.innerHTML = ov; lastOverlay = ov; }
       const capNow = (ch.captions || []).filter(([ct]) => ct <= lt).pop();
       const text = capNow ? capNow[1] : '';
       if (cap.textContent !== text) { cap.textContent = text; cap.classList.remove('in'); void cap.offsetWidth; cap.classList.add('in'); }
